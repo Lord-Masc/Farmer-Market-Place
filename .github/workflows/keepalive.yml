@@ -1,0 +1,26 @@
+# Keep the Render free-tier backend warm.
+#
+# The backend spins down after ~15 min idle and takes ~50 s to wake, so
+# a cold first request looks broken. This pings the public /health
+# endpoint every 10 minutes (free — no paid plan, no secret, no
+# checkout needed). Added 2026-11-30: NO keepalive existed before this
+# PR; the upgrade brief's "existing 10-min cron" was wrong, and this
+# workflow is the correction. Delete this file to stop the pings.
+#
+# The ping never fails the run: if the backend is down, the wake attempt
+# itself is the useful work, and a red scheduled run would just spam
+# notifications. Check the run's logs only if the site stays cold.
+name: Keepalive
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping backend health
+        run: |
+          curl -fsS --max-time 120 https://farmer-escrow-backend.onrender.com/health || echo "::warning::backend health ping failed (backend may be waking or down)"
