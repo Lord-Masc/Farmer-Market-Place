@@ -27,6 +27,8 @@
 // the notification worker keeps failing email rows closed with
 // PROVIDER_NOT_CONFIGURED, exactly as before.
 
+const { postJson, StubAdapter, readEnvValue } = require('./httpProvider');
+
 function escapeHtml(s) {
   return String(s)
     .replace(/&/g, '&amp;')
@@ -35,13 +37,9 @@ function escapeHtml(s) {
     .replace(/"/g, '&quot;');
 }
 
-class BrevoStubAdapter {
+class BrevoStubAdapter extends StubAdapter {
   constructor() {
-    this.name = 'brevo-stub';
-  }
-
-  isConfigured() {
-    return false;
+    super('brevo-stub');
   }
 
   // Never claims a send — returns the honest failure, always.
@@ -72,28 +70,29 @@ class BrevoAdapter {
     if (!notification || !to) return { ok: false, code: 'BREVO_INVALID_INPUT' };
     const subject = notification.title || 'Farmer Marketplace notification';
     const text = notification.body || '';
-    let res;
+    let result;
     try {
-      res = await this.fetchImpl('https://api.brevo.com/v3/smtp/email', {
-        method: 'POST',
+      result = await postJson({
+        url: 'https://api.brevo.com/v3/smtp/email',
         headers: {
           'api-key': this.apiKey,
           Accept: 'application/json',
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
+        body: {
           sender: { name: this.senderName, email: this.senderEmail },
           to: [{ email: to }],
           subject,
           textContent: text,
           htmlContent: `<p>${escapeHtml(text)}</p>`,
-        }),
+        },
+        fetchImpl: this.fetchImpl,
       });
     } catch {
       return { ok: false, code: 'BREVO_ERROR' };
     }
-    if (res.ok) return { ok: true };
-    return { ok: false, code: `BREVO_HTTP_${res.status}` };
+    if (result.ok) return { ok: true };
+    return { ok: false, code: `BREVO_HTTP_${result.status}` };
   }
 }
 
@@ -106,8 +105,8 @@ class BrevoAdapter {
 const adapter = new BrevoStubAdapter();
 
 function getEmailAdapter(opts = {}) {
-  const apiKey = (opts.apiKey ?? process.env.BREVO_API_KEY ?? '').trim();
-  const senderEmail = (opts.senderEmail ?? process.env.BREVO_SENDER_EMAIL ?? '').trim();
+  const apiKey = readEnvValue(opts.apiKey, 'BREVO_API_KEY');
+  const senderEmail = readEnvValue(opts.senderEmail, 'BREVO_SENDER_EMAIL');
   if (!apiKey || !senderEmail) return adapter;
   return new BrevoAdapter({
     apiKey,

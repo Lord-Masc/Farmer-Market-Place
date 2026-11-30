@@ -26,7 +26,7 @@ const Footer = () => {
 
         {/* Column 2 - Platform */}
         <div className="flex flex-col gap-[0.7rem]">
-          <h5 className="font-dmsans text-[0.82rem] font-semibold uppercase tracking-[0.1em] text-white/70 mb-2">Platform</h5>
+          <h2 className="font-dmsans text-[0.82rem] font-semibold uppercase tracking-[0.1em] text-white/70 mb-2">Platform</h2>
           {['How It Works', 'For Farmers', 'For Buyers', 'Pricing', 'App Download'].map((link, idx) => (
             <a key={idx} href="#platform" className="font-dmsans text-[0.87rem] text-white/40 hover:text-green-fresh transition-colors decoration-transparent">
               {link}
@@ -36,7 +36,7 @@ const Footer = () => {
 
         {/* Column 3 - Company */}
         <div className="flex flex-col gap-[0.7rem]">
-          <h5 className="font-dmsans text-[0.82rem] font-semibold uppercase tracking-[0.1em] text-white/70 mb-2">Company</h5>
+          <h2 className="font-dmsans text-[0.82rem] font-semibold uppercase tracking-[0.1em] text-white/70 mb-2">Company</h2>
           {['About Us', 'Blog', 'Careers', 'Press', 'Contact'].map((link, idx) => (
             <a key={idx} href="#company" className="font-dmsans text-[0.87rem] text-white/40 hover:text-green-fresh transition-colors decoration-transparent">
               {link}
@@ -46,7 +46,7 @@ const Footer = () => {
 
         {/* Column 4 - Support (Wraps in lg) */}
         <div className="flex flex-col gap-[0.7rem]">
-          <h5 className="font-dmsans text-[0.82rem] font-semibold uppercase tracking-[0.1em] text-white/70 mb-2">Support</h5>
+          <h2 className="font-dmsans text-[0.82rem] font-semibold uppercase tracking-[0.1em] text-white/70 mb-2">Support</h2>
           {['Help Centre', 'Privacy Policy', 'Terms of Service', 'Grievance', 'हिन्दी में'].map((link, idx) => (
             <a key={idx} href="#support" className="font-dmsans text-[0.87rem] text-white/40 hover:text-green-fresh transition-colors decoration-transparent">
               {link}

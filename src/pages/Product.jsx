@@ -9,30 +9,70 @@ const Products = () => {
   const [activeCategory, setActiveCategory] = useState('All');
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [searchInput, setSearchInput] = useState('');
+  const [search, setSearch] = useState('');
+  const [sort, setSort] = useState('newest');
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(null);
+  const [totalCount, setTotalCount] = useState(null);
+  const PAGE_SIZE = 12;
 
   const categories = ['All', 'Vegetables', 'Fruits', 'Grains', 'Dairy', 'Organic'];
-  
+
+  // Debounce the search box so each keystroke does not fire a query.
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(searchInput), 300);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+
   useEffect(() => {
     const fetchProducts = async () => {
       setLoading(true);
       try {
-        const data = await productService.getAllProducts();
-        setProducts(data || []);
+        const result = await productService.searchProducts({
+          search,
+          category: activeCategory,
+          sort,
+          page,
+          pageSize: PAGE_SIZE,
+        });
+        setProducts(result.data || []);
+        setTotalPages(result.totalPages);
+        setTotalCount(result.count);
       } catch (error) {
         console.error("Error fetching products:", error.message);
         // No fallback data: an empty catalogue is shown honestly.
         setProducts([]);
+        setTotalPages(null);
+        setTotalCount(null);
       } finally {
         setLoading(false);
       }
     };
 
     fetchProducts();
-  }, []);
+  }, [activeCategory, search, sort, page]);
 
-  const filteredProducts = activeCategory === 'All' 
-    ? products 
-    : products.filter(p => p.category === activeCategory);
+  const handleCategory = (cat) => {
+    setActiveCategory(cat);
+    setPage(1);
+  };
+
+  const handleSearchChange = (value) => {
+    setSearchInput(value);
+    setPage(1);
+  };
+
+  const handleSortChange = (value) => {
+    setSort(value);
+    setPage(1);
+  };
+
+  // Without an exact count the backend gives no totalPages; a short page
+  // is then the only signal that there is no next page.
+  const hasNextPage = totalPages != null ? page < totalPages : products.length === PAGE_SIZE;
+
+  const filteredProducts = products;
 
   return (
     <div className="min-h-screen font-dmsans bg-cream">
@@ -48,9 +88,10 @@ const Products = () => {
         <div className="flex flex-col lg:flex-row gap-6 justify-between items-start lg:items-center mb-10">
           <div className="flex flex-wrap gap-2">
             {categories.map(cat => (
-              <button 
+              <button
                 key={cat}
-                onClick={() => setActiveCategory(cat)}
+                onClick={() => handleCategory(cat)}
+                aria-pressed={activeCategory === cat}
                 className={`px-6 py-2.5 rounded-full text-sm font-semibold transition-all duration-300 ${activeCategory === cat ? 'bg-green-deep text-white shadow-md' : 'bg-cream-dark text-[#4a4a4a] hover:bg-green-mid hover:text-white'}`}
               >
                 {cat}
@@ -58,15 +99,37 @@ const Products = () => {
             ))}
           </div>
 
-          <div className="w-full lg:w-[400px] relative">
-            <input 
-              type="text" 
-              placeholder="Search fruits, vegetables, grains..." 
-              className="w-full bg-white rounded-full pl-12 pr-6 py-3.5 text-sm shadow-sm border border-transparent focus:border-green-fresh focus:outline-none transition-all"
-            />
-            <span className="absolute left-5 top-1/2 -translate-y-1/2 text-lg">🔍</span>
+          <div className="flex flex-col sm:flex-row gap-4 w-full lg:w-auto">
+            <div className="w-full lg:w-[400px] relative">
+              <input
+                type="text"
+                value={searchInput}
+                onChange={(e) => handleSearchChange(e.target.value)}
+                placeholder="Search fruits, vegetables, grains..."
+                aria-label="Search products by name"
+                className="w-full bg-white rounded-full pl-12 pr-6 py-3.5 text-sm shadow-sm border border-transparent focus:border-green-fresh focus:outline-none transition-all"
+              />
+              <span className="absolute left-5 top-1/2 -translate-y-1/2 text-lg" aria-hidden="true">🔍</span>
+            </div>
+
+            <select
+              value={sort}
+              onChange={(e) => handleSortChange(e.target.value)}
+              aria-label="Sort products"
+              className="bg-white rounded-full px-5 py-3.5 text-sm font-semibold text-green-deep shadow-sm border border-transparent focus:border-green-fresh focus:outline-none cursor-pointer"
+            >
+              <option value="newest">Newest first</option>
+              <option value="price-asc">Price: Low to High</option>
+              <option value="price-desc">Price: High to Low</option>
+            </select>
           </div>
         </div>
+
+        {totalCount != null && !loading && (
+          <p className="text-sm text-[#4a4a4a] mb-6" aria-live="polite">
+            {totalCount} product{totalCount === 1 ? '' : 's'} found
+          </p>
+        )}
 
         {/* Product Grid */}
         {loading ? (
@@ -93,7 +156,7 @@ const Products = () => {
                   <span className="text-xs font-bold text-green-mid uppercase tracking-wider">{product.category}</span>
                 </div>
                 
-                <h3 className="font-playfair text-xl font-bold text-green-deep mb-1">{product.name}</h3>
+                <h2 className="font-playfair text-xl font-bold text-green-deep mb-1">{product.name}</h2>
                 {product.address && <p className="text-xs text-gray-500 mb-4 tracking-wide">📍 {product.address}</p>}
                 
                 <div className="flex items-center justify-between mt-auto">
@@ -120,8 +183,32 @@ const Products = () => {
         {!loading && filteredProducts.length === 0 && (
           <div className="py-20 text-center">
             <span className="text-6xl mb-6 block">🚫</span>
-            <p className="text-gray-500 font-medium">No products found for this category.</p>
+            <p className="text-gray-500 font-medium">No products found matching your search.</p>
           </div>
+        )}
+
+        {!loading && filteredProducts.length > 0 && (
+          <nav className="flex items-center justify-center gap-4 mt-12" aria-label="Product pages">
+            <button
+              type="button"
+              onClick={() => setPage(page - 1)}
+              disabled={page <= 1}
+              className="px-5 py-2.5 rounded-full text-sm font-bold bg-cream-dark text-[#4a4a4a] hover:bg-green-mid hover:text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              ← Previous
+            </button>
+            <span className="text-sm font-semibold text-green-deep" aria-live="polite">
+              Page {page}{totalPages != null ? ` of ${totalPages}` : ''}
+            </span>
+            <button
+              type="button"
+              onClick={() => setPage(page + 1)}
+              disabled={!hasNextPage}
+              className="px-5 py-2.5 rounded-full text-sm font-bold bg-cream-dark text-[#4a4a4a] hover:bg-green-mid hover:text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              Next →
+            </button>
+          </nav>
         )}
       </main>
 
