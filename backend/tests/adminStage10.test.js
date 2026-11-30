@@ -25,6 +25,7 @@ const mockHolder = { admin: null, supabase: null };
 
 jest.mock('../utils/supabaseAdmin', () => ({
   from: (...args) => mockHolder.admin.from(...args),
+  rpc: (...args) => mockHolder.admin.rpc(...args),
 }));
 jest.mock('@supabase/supabase-js', () => ({
   createClient: () => mockHolder.supabase,
@@ -101,7 +102,31 @@ function makeFakeAdmin(tables, opts = {}) {
     };
     return api;
   }
-  return { from: (table) => builder(table) };
+  // Fake for the moderate_user RPC (20261130_moderation_atomic.sql):
+  // applies the profile + listings writes together, or neither — an
+  // error return leaves the fake tables untouched, like a rolled-back
+  // transaction. Only the states the real function raises are modelled.
+  async function rpc(name, params) {
+    if (name !== 'moderate_user') return { data: null, error: { message: `unknown function ${name}` } };
+    const profile = tables.profiles.find((p) => p.id === params.p_user_id);
+    if (!profile) return { data: null, error: { message: 'USER_NOT_FOUND' } };
+    if (params.p_action === 'suspend') {
+      if (profile.suspended_at) return { data: null, error: { message: 'ALREADY_SUSPENDED' } };
+      profile.suspended_at = params.p_suspended_at;
+      const changed = tables.products.filter((p) => p.farmer_id === params.p_user_id && p.status === 'active');
+      changed.forEach((p) => { p.status = 'hidden'; });
+      return { data: { id: profile.id, role: profile.role, suspended_at: profile.suspended_at, listings_changed: changed.length }, error: null };
+    }
+    if (params.p_action === 'reinstate') {
+      if (!profile.suspended_at) return { data: null, error: { message: 'NOT_SUSPENDED' } };
+      profile.suspended_at = null;
+      const changed = tables.products.filter((p) => p.farmer_id === params.p_user_id && p.status === 'hidden');
+      changed.forEach((p) => { p.status = 'active'; });
+      return { data: { id: profile.id, role: profile.role, suspended_at: null, listings_changed: changed.length }, error: null };
+    }
+    return { data: null, error: { message: 'INVALID_ACTION' } };
+  }
+  return { from: (table) => builder(table), rpc };
 }
 
 // Hand-checked metrics fixture. Orders: total_price in RUPEES.
@@ -185,6 +210,29 @@ describe('migration file (parse-checked separately with pglast)', () => {
     expect(sql).toMatch(/deviation/i);
     expect(sql).not.toContain('CREATE TABLE');
   });
+
+  test('20261130_moderation_atomic.sql defines the atomic moderate_user RPC, service_role only', () => {
+    const sql = fs.readFileSync(
+      path.join(__dirname, '../../supabase/migrations/20261130_moderation_atomic.sql'),
+      'utf8',
+    );
+    expect(sql).toContain('CREATE OR REPLACE FUNCTION public.moderate_user');
+    expect(sql).toContain('LANGUAGE plpgsql SECURITY DEFINER');
+    expect(sql).toContain('FOR UPDATE');
+    expect(sql).toContain("SET suspended_at = v_suspended_at");
+    expect(sql).toContain("SET status = 'hidden'");
+    expect(sql).toContain("SET status = 'active'");
+    expect(sql).toContain("RAISE EXCEPTION 'USER_NOT_FOUND'");
+    expect(sql).toContain("RAISE EXCEPTION 'ALREADY_SUSPENDED'");
+    expect(sql).toContain("RAISE EXCEPTION 'NOT_SUSPENDED'");
+    expect(sql).toContain('REVOKE ALL ON FUNCTION public.moderate_user');
+    expect(sql).toContain('GRANT EXECUTE ON FUNCTION public.moderate_user');
+    expect(sql).toContain('TO service_role');
+    expect(sql).not.toContain('CREATE TABLE');
+    // No duplicate LANGUAGE clause (the 20261126 live-apply failure):
+    // LANGUAGE appears once, on the CREATE line.
+    expect(sql.match(/LANGUAGE plpgsql/g)).toHaveLength(1);
+  });
 });
 
 describe('adminMetricsService.getPlatformMetrics', () => {
@@ -203,6 +251,7 @@ describe('adminMetricsService.getPlatformMetrics', () => {
       total_orders: 6,
       gmv_paise: 230000,
       median_realisation_paise: 22500,
+      median_realisation_unit: 'paise_per_kg',
       mandi_modal_paise: null,
       dispute_rate: 0.3333,
       dispute_count: 2,
@@ -211,6 +260,31 @@ describe('adminMetricsService.getPlatformMetrics', () => {
       group_selling: { groups_total: 3, groups_closed: 2, pooled_quantity: 600, pooled_gmv_paise: 90000 },
       notification_delivery: { sent: 5, failed: 1, deferred: 2, pending: 3 },
     });
+  });
+
+  // The fixture orders carry no unit_at_order (legacy rows) — they
+  // count as kg, so the pinned 22500 above already proves the
+  // missing-unit default. This test proves the mix: the same orders
+  // priced per quintal must NOT read 100x.
+  test('median realisation normalises kg vs quintal to paise per kg', async () => {
+    const orders = [
+      { id: 'a', total_price: 2000, quantity: 10, unit_at_order: 'kg', status: 'PAID', created_at: '2026-11-10T09:00:00.000Z', completed_at: null, delivery_deadline: null },
+      { id: 'b', total_price: 2000, quantity: 1, unit_at_order: 'quintal', status: 'PAID', created_at: '2026-11-10T09:00:00.000Z', completed_at: null, delivery_deadline: null },
+      { id: 'c', total_price: 3000, quantity: 10, unit_at_order: 'kg', status: 'PAID', created_at: '2026-11-10T09:00:00.000Z', completed_at: null, delivery_deadline: null },
+      { id: 'd', total_price: 1000, quantity: 1, unit_at_order: 'quintal', status: 'PAID', created_at: '2026-11-10T09:00:00.000Z', completed_at: null, delivery_deadline: null },
+      { id: 'e', total_price: 2500, quantity: 10, unit_at_order: 'kg', status: 'PAID', created_at: '2026-11-10T09:00:00.000Z', completed_at: null, delivery_deadline: null },
+    ];
+    mockHolder.admin = makeFakeAdmin(metricTables({
+      orders,
+      payments: orders.map((o) => ({ order_id: o.id, status: 'HELD' })),
+      group_buys: [], participants: [], notifications: [], disputes: [],
+    }), { mandiMissing: true });
+    const m = await service.getPlatformMetrics();
+    // Per-kg realisations: [20000, 2000, 30000, 1000, 25000] -> median 20000.
+    // The old per-unit mix read [20000, 200000, 30000, 100000, 25000] -> median 30000.
+    expect(m.median_realisation_paise).toBe(20000);
+    expect(m.median_realisation_unit).toBe('paise_per_kg');
+    expect(m.gmv_paise).toBe(1050000);
   });
 
   test('mandi table missing (Stage 3 blocked) -> mandi_modal_paise is null, never invented', async () => {
@@ -236,6 +310,7 @@ describe('adminMetricsService.getPlatformMetrics', () => {
       total_orders: 0,
       gmv_paise: null,
       median_realisation_paise: null,
+      median_realisation_unit: 'paise_per_kg',
       mandi_modal_paise: null,
       dispute_rate: null,
       dispute_count: 0,
@@ -255,6 +330,7 @@ describe('adminMetricsService.getPlatformMetrics', () => {
     expect(Object.keys(m).sort()).toEqual([
       'avg_resolution_hours', 'dispute_count', 'dispute_rate', 'gmv_paise',
       'group_selling', 'mandi_modal_paise', 'median_realisation_paise',
+      'median_realisation_unit',
       'notification_delivery', 'on_time_rate', 'total_orders',
     ].sort());
   });
@@ -418,6 +494,28 @@ describe('moderationService', () => {
   test('suspending a missing user -> 404', async () => {
     await expect(service.suspendUser('admin1', 'ghost'))
       .rejects.toMatchObject({ status: 404, code: 'USER_NOT_FOUND' });
+  });
+
+  // The RPC is the atomicity: both writes apply together. A lost race
+  // (another admin suspended first, after this call's pre-check) comes
+  // back as the RPC's ALREADY_SUSPENDED and maps to the same 409 —
+  // and nothing is half-applied.
+  test('RPC losing a race maps ALREADY_SUSPENDED to 409 and changes nothing', async () => {
+    mockHolder.admin.rpc = async () => ({ data: null, error: { message: 'ALREADY_SUSPENDED' } });
+    await expect(service.suspendUser('admin1', 'farmer1'))
+      .rejects.toMatchObject({ status: 409, code: 'ALREADY_SUSPENDED' });
+    expect(tables.profiles.find((p) => p.id === 'farmer1').suspended_at).toBeNull();
+    expect(tables.products.filter((p) => p.farmer_id === 'farmer1').every((p) => p.status === 'active')).toBe(true);
+    expect(logAudit).not.toHaveBeenCalled();
+  });
+
+  test('RPC losing a race maps NOT_SUSPENDED to 409 and changes nothing', async () => {
+    mockHolder.admin.rpc = async () => ({ data: null, error: { message: 'NOT_SUSPENDED' } });
+    await expect(service.reinstateUser('admin1', 'susp1'))
+      .rejects.toMatchObject({ status: 409, code: 'NOT_SUSPENDED' });
+    expect(tables.profiles.find((p) => p.id === 'susp1').suspended_at).not.toBeNull();
+    expect(tables.products.filter((p) => p.farmer_id === 'susp1').every((p) => p.status === 'hidden')).toBe(true);
+    expect(logAudit).not.toHaveBeenCalled();
   });
 
   test('reinstate restores listings, clears suspended_at, audit-logs, exact response shape', async () => {

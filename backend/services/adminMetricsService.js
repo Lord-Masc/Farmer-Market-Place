@@ -6,10 +6,14 @@
 // (orders.total_price is RUPEES, so x 100). A REFUNDED payment is not
 // captured money — its order contributes nothing to GMV. Median farmer
 // realisation is the median over those same orders of
-// (total_price x 100 / quantity) in paise per unit; it mixes
-// unit_at_order values (kg vs quintal), so the mandi comparison is only
-// meaningful per unit — a per-unit breakdown is a follow-up, not a
-// silent filter.
+// (total_price x 100 / quantity-in-kg) in PAISE PER KG. Orders store
+// their quantity in unit_at_order (kg default, quintal possible), so
+// the quantity is normalised first — 1 quintal = 100 kg, the same
+// CASE as the 20261115 price snapshot — and a missing/unknown unit
+// counts as kg, matching legacy rows. The unit rides in the response
+// as median_realisation_unit so no reader has to guess it; the mandi
+// comparison is against modal paise per quintal, so the UI converts
+// the mandi figure to per-kg before comparing (see PlatformMetrics).
 //
 // Honesty rule (same as Stages 7/8): a measurement with no underlying
 // data is NULL, never 0. Counts (total_orders, dispute_count,
@@ -92,7 +96,7 @@ async function getMandiModalPaise() {
 
 async function getPlatformMetrics({ suppressSmallN = false } = {}) {
   const [orders, payments, groups, participants, notifications, disputes] = await Promise.all([
-    fetchAll('orders', 'id,total_price,quantity,status,created_at,completed_at,delivery_deadline'),
+    fetchAll('orders', 'id,total_price,quantity,unit_at_order,status,created_at,completed_at,delivery_deadline'),
     fetchAll('payments', 'order_id,status'),
     fetchAll('group_buys', 'id,status,order_id'),
     fetchAll('group_buy_participants', 'group_buy_id,contribution_quantity'),
@@ -130,9 +134,11 @@ async function getPlatformMetrics({ suppressSmallN = false } = {}) {
       : paidOrders.reduce((sum, o) => sum + Math.round(Number(o.total_price) * 100), 0));
   const realisations = paidOrders
     .map((o) => {
-      const qty = Number(o.quantity);
-      if (!Number.isFinite(qty) || qty <= 0) return null;
-      return Math.round((Number(o.total_price) * 100) / qty);
+      // Normalise the quantity to kg before dividing: a quintal order
+      // priced per quintal would otherwise read 100x a kg order.
+      const qtyKg = Number(o.quantity) * (o.unit_at_order === 'quintal' ? 100 : 1);
+      if (!Number.isFinite(qtyKg) || qtyKg <= 0) return null;
+      return Math.round((Number(o.total_price) * 100) / qtyKg);
     })
     .filter((v) => v !== null);
   const medianRealisation = suppressSmallN && paidOrders.length < MIN_POPULATION
@@ -178,6 +184,8 @@ async function getPlatformMetrics({ suppressSmallN = false } = {}) {
     total_orders: orders.length,
     gmv_paise: gmvPaise,
     median_realisation_paise: medianRealisation,
+    // Canonical unit of median_realisation_paise: paise per kilogram.
+    median_realisation_unit: 'paise_per_kg',
     mandi_modal_paise: mandiModalPaise,
     dispute_rate: disputeRate,
     dispute_count: disputeCount,
