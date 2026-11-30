@@ -75,6 +75,7 @@ export function createStore() {
     transporters: [], // { id, user_id, vehicle_type, vehicle_number, service_areas, flat_rate_paise, verification_status }
     shipments: [], // { id, order_id, transporter_id, status, price_paise, delivery_window_start/end, otp, created_at }
     shipmentEvents: [], // { id, shipment_id, status, actor_id, created_at }
+    costParams: [], // { id, version, is_current, state, commodity_class, transport/packaging/platform_fee_paise_per_quintal, commission_pct, wastage_pct }
     groupBuys: [], // { id, owner_id, crop, threshold_quantity, unit, deadline, status, total_quantity, ... }
     groupParticipants: [], // { id, group_buy_id, user_id, contribution_quantity, share }
     settlements: [], // { id, group_buy_id, participant_id, amount_paise, status }
@@ -738,6 +739,70 @@ export async function installMocks(page, store) {
         return json(200, { group_buy_id: group.id, settlements, total_paise: totalPaise });
       }
       return json(404, { error: `mock: unhandled group route ${path}` });
+    }
+
+    // Admin dashboard feeds (Dashboard.jsx loads all four on mount;
+    // the disputes stats call has a .catch(() => null) in the page, so
+    // no handler is needed for it). Metrics null renders "No data yet".
+    if (path === '/admin/metrics' && req.method() === 'GET') {
+      return json(200, { metrics: null });
+    }
+    if (path === '/admin/reconciliation' && req.method() === 'GET') {
+      return json(200, { stuck: [] });
+    }
+    if (path === '/admin/verifications' && req.method() === 'GET') {
+      return json(200, { data: [], pagination: { total: 0 } });
+    }
+
+    // Admin cost parameters (Stage 3): list current rows, create the
+    // first row for a scope, PATCH versions (old row off, new row
+    // version+1). Mirrors fairPriceService: partial PATCH keeps omitted
+    // fields; a scope clash 409s.
+    if (path === '/admin/cost-params' && req.method() === 'GET') {
+      const params = store.costParams.filter((p) => p.is_current);
+      return json(200, { params });
+    }
+    if (path === '/admin/cost-params' && req.method() === 'POST') {
+      const b = body();
+      const scope = (r) => (r.state || null) === (b.state || null) && (r.commodity_class || null) === (b.commodity_class || null);
+      if (store.costParams.some((r) => r.is_current && scope(r))) {
+        return json(409, { error: 'Cost parameters already exist for this scope — PATCH the existing row to version them.', code: 'COST_PARAMS_EXIST' });
+      }
+      const row = {
+        id: nextId('costparam'), version: 1, is_current: true,
+        state: b.state || null, commodity_class: b.commodity_class || null,
+        transport_paise_per_quintal: b.transport_paise_per_quintal,
+        packaging_paise_per_quintal: b.packaging_paise_per_quintal,
+        platform_fee_paise_per_quintal: b.platform_fee_paise_per_quintal,
+        commission_pct: b.commission_pct, wastage_pct: b.wastage_pct,
+        created_by: callerId, created_at: new Date().toISOString(),
+      };
+      store.costParams.push(row);
+      return json(201, { param: row });
+    }
+    const costParamMatch = path.match(/^\/admin\/cost-params\/([^/]+)$/);
+    if (costParamMatch && req.method() === 'PATCH') {
+      const old = store.costParams.find((r) => r.id === costParamMatch[1] && r.is_current);
+      if (!old) return json(404, { error: 'Cost parameters not found or not current.', code: 'COST_PARAMS_NOT_FOUND' });
+      const b = body();
+      const merged = {
+        transport_paise_per_quintal: b.transport_paise_per_quintal ?? old.transport_paise_per_quintal,
+        packaging_paise_per_quintal: b.packaging_paise_per_quintal ?? old.packaging_paise_per_quintal,
+        platform_fee_paise_per_quintal: b.platform_fee_paise_per_quintal ?? old.platform_fee_paise_per_quintal,
+        commission_pct: b.commission_pct ?? old.commission_pct,
+        wastage_pct: b.wastage_pct ?? old.wastage_pct,
+        state: b.state ?? old.state,
+        commodity_class: b.commodity_class ?? old.commodity_class,
+      };
+      const clash = store.costParams.some((r) => r.is_current && r.id !== old.id
+        && (r.state || null) === (merged.state || null) && (r.commodity_class || null) === (merged.commodity_class || null));
+      if (clash) {
+        return json(409, { error: 'Cost parameters already exist for this scope — PATCH that row instead.', code: 'COST_PARAMS_EXIST' });
+      }
+      old.is_current = false;
+      const row = { ...old, ...merged, id: nextId('costparam'), version: (old.version || 1) + 1, is_current: true, created_by: callerId, created_at: new Date().toISOString() };
+      store.costParams.push(row);
+      return json(200, { param: row });
     }
 
     // Anything else the UI calls that the mock does not model yet: fail

@@ -284,7 +284,7 @@ describe('notificationTemplates', () => {
   test('every event type has hi + en templates built only from the payload (no digits with no data)', () => {
     const { templates } = setup();
     const { EVENT_TYPES } = templates;
-    expect(EVENT_TYPES).toHaveLength(24);
+    expect(EVENT_TYPES).toHaveLength(25);
     for (const type of EVENT_TYPES) {
       for (const lang of ['hi', 'en']) {
         const { title, body } = templates.buildTemplate(type, lang, {});
@@ -427,6 +427,28 @@ describe('notificationService.emit', () => {
       eventId: 'order:o1:created', type: 'order_created',
       userIds: ['buyer1'], payload: { order_id: 'o1' },
     })).resolves.toBeDefined();
+  });
+
+  test('price_alert emits one in_app row with the rendered move; a replay adds zero rows', async () => {
+    const args = {
+      eventId: 'price-alert:a10:2026-11-12', type: 'price_alert',
+      userIds: ['u1'],
+      payload: { alert_id: 'a10', commodity: 'Wheat', change_pct: 12, latest_price: 5600, reference_price: 5000, date: '2026-11-12' },
+    };
+    const created = await service.emit(args);
+    expect(created).toHaveLength(1);
+    expect(db.notifications).toHaveLength(1);
+    const row = db.notifications[0];
+    expect(row.type).toBe('price_alert');
+    expect(row.channel).toBe('in_app');
+    expect(row.delivery_status).toBe('sent');
+    expect(row.dedupe_key).toBe('price-alert:a10:2026-11-12:u1:in_app');
+    // Default language is Hindi; the move renders from the payload only.
+    expect(row.body).toContain('Wheat');
+    expect(row.body).toContain('12');
+    expect(row.body).toContain('5600');
+    await service.emit(args);
+    expect(db.notifications).toHaveLength(1);
   });
 
   test('unknown event type emits nothing and never throws', async () => {

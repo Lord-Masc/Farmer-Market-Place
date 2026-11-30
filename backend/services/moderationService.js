@@ -8,13 +8,17 @@
 // A suspended user's authenticated API requests are rejected server-side
 // by requireAuth, so suspension takes effect immediately on every route.
 //
-// The two writes (profile + products) are not a single transaction:
-// a crash between them leaves the user suspended with listings still
-// visible — the suspension block still holds (the user cannot act),
-// and a re-run of suspend (409 ALREADY_SUSPENDED) does NOT re-hide, so
-// the operator re-hides by reinstating and suspending again. A Postgres
-// RPC would make this atomic — a hardening follow-up, same claim-first
-// class as Stages 4/5/6.
+// The two writes (profile + products) are one Postgres RPC call
+// (supabase/migrations/20261130_moderation_atomic.sql): the function
+// locks the profile row and applies both updates in a single
+// transaction, so a crash can no longer leave the user suspended with
+// listings still visible (or reinstated with listings still hidden).
+// The service keeps its pre-checks below (same 404/409 contract) and
+// the function re-checks state under the lock, so a race between two
+// admins ends with exactly one winner — the loser gets the same 409
+// the pre-check would have returned. The audit-log write still follows
+// the RPC: if it throws, the moderation stands but the API errors,
+// exactly as before.
 const supabaseAdmin = require('../utils/supabaseAdmin');
 const { AppError } = require('../utils/errors');
 const { logAudit } = require('../utils/auditLog');
@@ -36,6 +40,26 @@ async function fetchProfile(userId) {
   return getSingle(data);
 }
 
+// Map a moderate_user exception back to the pre-check contract
+// (same message-token pattern as escrowService's RPC mapping).
+function mapRpcError(error) {
+  const message = String((error && error.message) || '');
+  if (/USER_NOT_FOUND/.test(message)) return new AppError(404, 'USER_NOT_FOUND', 'User not found.');
+  if (/ALREADY_SUSPENDED/.test(message)) return new AppError(409, 'ALREADY_SUSPENDED', 'This user is already suspended.');
+  if (/NOT_SUSPENDED/.test(message)) return new AppError(409, 'NOT_SUSPENDED', 'This user is not suspended.');
+  throw error;
+}
+
+async function moderateUser(userId, action, suspendedAt) {
+  const { data, error } = await supabaseAdmin.rpc('moderate_user', {
+    p_user_id: userId,
+    p_action: action,
+    p_suspended_at: suspendedAt ?? null,
+  });
+  if (error) throw mapRpcError(error);
+  return data;
+}
+
 async function suspendUser(adminId, userId) {
   if (userId === adminId) {
     throw new AppError(409, 'SELF_SUSPEND', 'An admin cannot suspend their own account.');
@@ -46,24 +70,10 @@ async function suspendUser(adminId, userId) {
     throw new AppError(409, 'ALREADY_SUSPENDED', 'This user is already suspended.');
   }
   const suspendedAt = new Date().toISOString();
-  const { data: updated, error } = await supabaseAdmin
-    .from('profiles')
-    .update({ suspended_at: suspendedAt })
-    .eq('id', userId)
-    .select('id,role,suspended_at');
-  if (error) throw error;
-  const row = getSingle(updated);
-  if (!row) throw new AppError(404, 'USER_NOT_FOUND', 'User not found.');
-  const { data: hidden, error: hideError } = await supabaseAdmin
-    .from('products')
-    .update({ status: 'hidden' })
-    .eq('farmer_id', userId)
-    .eq('status', 'active')
-    .select('id');
-  if (hideError) throw hideError;
-  const listingsHidden = (hidden || []).length;
+  const result = await moderateUser(userId, 'suspend', suspendedAt);
+  const listingsHidden = result.listings_changed;
   await logAudit(adminId, 'moderation.suspended', { user_id: userId, listings_hidden: listingsHidden });
-  return { user: { id: row.id, role: row.role, suspended_at: row.suspended_at }, listings_hidden: listingsHidden };
+  return { user: { id: result.id, role: result.role, suspended_at: result.suspended_at }, listings_hidden: listingsHidden };
 }
 
 async function reinstateUser(adminId, userId) {
@@ -72,24 +82,10 @@ async function reinstateUser(adminId, userId) {
   if (!target.suspended_at) {
     throw new AppError(409, 'NOT_SUSPENDED', 'This user is not suspended.');
   }
-  const { data: updated, error } = await supabaseAdmin
-    .from('profiles')
-    .update({ suspended_at: null })
-    .eq('id', userId)
-    .select('id,role,suspended_at');
-  if (error) throw error;
-  const row = getSingle(updated);
-  if (!row) throw new AppError(404, 'USER_NOT_FOUND', 'User not found.');
-  const { data: restored, error: restoreError } = await supabaseAdmin
-    .from('products')
-    .update({ status: 'active' })
-    .eq('farmer_id', userId)
-    .eq('status', 'hidden')
-    .select('id');
-  if (restoreError) throw restoreError;
-  const listingsRestored = (restored || []).length;
+  const result = await moderateUser(userId, 'reinstate', null);
+  const listingsRestored = result.listings_changed;
   await logAudit(adminId, 'moderation.reinstated', { user_id: userId, listings_restored: listingsRestored });
-  return { user: { id: row.id, role: row.role, suspended_at: row.suspended_at }, listings_restored: listingsRestored };
+  return { user: { id: result.id, role: result.role, suspended_at: result.suspended_at }, listings_restored: listingsRestored };
 }
 
 // Admin lookup by UUID or by email (the Moderation page's search box).

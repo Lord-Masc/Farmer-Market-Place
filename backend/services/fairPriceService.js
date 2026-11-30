@@ -450,8 +450,12 @@ async function deleteAlert(userId, alertId) {
 // { evaluated, fired: [{ alertId, userId, commodity, change_pct,
 //   latest_price, reference_price, date }] }. A fired alert is stamped
 // (last_triggered_*) so it cannot fire twice on the same price.
-// Delivery (a Stage 9 notification) is NOT wired here — the stamp is
-// the fire record; wiring delivery needs a Stage 9 event type.
+// Delivery (a Stage 9 notification) IS wired: jobs/mandiSync.js emits
+// one 'price_alert' notification per fired alert after this runs (the
+// stamp below is the fire record; the emit's eventId carries the alert
+// id + price date, so a re-run dedupes). This function itself stays
+// notification-free so unit tests can evaluate crossings without a
+// notification side effect.
 async function evaluateAlerts() {
   const { data: alerts, error } = await supabaseAdmin.from('price_alerts').select('*');
   if (error) {

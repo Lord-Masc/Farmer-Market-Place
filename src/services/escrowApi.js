@@ -63,12 +63,16 @@ export async function adminFetch(path, opts = {}) {
 
 // Admin & platform intelligence (Stage 10, module I). Contract shapes:
 // GET /api/admin/metrics → { metrics: { total_orders, gmv_paise,
-// median_realisation_paise, mandi_modal_paise, dispute_rate,
+// median_realisation_paise, median_realisation_unit: 'paise_per_kg',
+// mandi_modal_paise, dispute_rate,
 // dispute_count, avg_resolution_hours, on_time_rate, group_selling:
 // { groups_total, groups_closed, pooled_quantity, pooled_gmv_paise },
 // notification_delivery: { sent, failed, deferred, pending } } } —
 // every value a real number or null (null = no data; mandi_modal_paise
-// is null until Stage 3 FairPrice lands).
+// is null until Stage 3 FairPrice lands). median_realisation_paise is
+// paise per kilogram (orders normalised by unit_at_order, 1 quintal =
+// 100 kg); mandi_modal_paise is paise per QUINTAL — the UI converts it
+// to per-kg before comparing the two.
 export async function adminMetricsFetch() {
   return adminFetch('/metrics');
 }
@@ -78,6 +82,25 @@ export async function adminMetricsFetch() {
 // category in ('confirmed_unpaid','completed_held','refund_reconcile').
 export async function adminReconciliationFetch() {
   return adminFetch('/reconciliation');
+}
+
+// FairPrice cost parameters (Stage 3, module B — admin side).
+// GET /api/admin/cost-params → { params: [current rows] }; a row
+// carries id, version, is_current, state, commodity_class (null =
+// all) and the five cost fields (paise per quintal, except the two
+// pct fields). POST creates the first row for a scope (409 when one
+// already exists — PATCH it instead); PATCH /cost-params/:id versions
+// (new row, version+1; partial PATCH keeps omitted fields).
+export async function adminCostParamsFetch() {
+  return adminFetch('/cost-params');
+}
+
+export async function adminCreateCostParams(body) {
+  return adminFetch('/cost-params', { method: 'POST', body });
+}
+
+export async function adminUpdateCostParams(id, body) {
+  return adminFetch(`/cost-params/${encodeURIComponent(id)}`, { method: 'PATCH', body });
 }
 
 // Moderation (/api/admin/moderation/*). The suspend/reinstate POSTs are

@@ -80,6 +80,14 @@ delivery. The live version of that flow is a manual smoke test —
 backend is kept warm by a 10-minute keepalive workflow
 (`.github/workflows/keepalive.yml`); `/health` is a plain JSON reply
 with no DB or Razorpay init, and startup logs the bind time.
+FairPrice price alerts now notify: when the twice-daily mandi sync
+fires an alert, the user gets a `price_alert` notification (in-app
+immediately; email/SMS via the worker once providers are configured).
+Admins edit the net-earnings assumptions at `/admin/cost-params`
+(saving versions the row, never overwrites). The new event type needs
+migration `supabase/migrations/20261130_price_alert_event_type.sql`
+applied in the Supabase SQL Editor before live alerts can insert —
+until then the emit logs the CHECK failure and continues.
 
 ## Project structure
 
@@ -128,6 +136,7 @@ Note: there used to be a second backend in `Server/` — it was dead (nothing ca
 - Group buying UI prototype
 - Auto-refund processing with Node.js Cron
 - Supabase Auth + PostgreSQL Row Level Security
+- Admin safety: suspend/reinstate is one atomic Postgres RPC (`moderate_user`, `20261130_moderation_atomic.sql` — file only until applied live); median farmer realisation is reported in paise per kg (`median_realisation_unit`); what to watch is documented in `docs/monitoring.md` — no new paid service
 - Product search (by name), category filter, price sort and pagination on the marketplace page (`/products`, 12 per page, server-side via PostgREST)
 - PWA: installable manifest with real 192x192 + 512x512 icons (`public/icon-192.png`, `public/icon-512.png`), offline service worker; Lighthouse accessibility 100 on Home, Login, Transparency and Products (mobile, local production build, 2026-11-30)
 
