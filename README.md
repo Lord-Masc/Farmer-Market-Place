@@ -72,6 +72,15 @@ Backend tests at the Stage 10 merge: 457/457 pass, 25 suites
 (`cd backend && npm test -- --runInBand`). Passing unit tests do not
 establish live Razorpay or Supabase integration.
 
+FairPrice price alerts now notify: when the twice-daily mandi sync
+fires an alert, the user gets a `price_alert` notification (in-app
+immediately; email/SMS via the worker once providers are configured).
+Admins edit the net-earnings assumptions at `/admin/cost-params`
+(saving versions the row, never overwrites). The new event type needs
+migration `supabase/migrations/20261130_price_alert_event_type.sql`
+applied in the Supabase SQL Editor before live alerts can insert —
+until then the emit logs the CHECK failure and continues.
+
 ## Project structure
 
 ```

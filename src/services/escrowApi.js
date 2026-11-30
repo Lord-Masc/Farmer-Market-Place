@@ -80,6 +80,25 @@ export async function adminReconciliationFetch() {
   return adminFetch('/reconciliation');
 }
 
+// FairPrice cost parameters (Stage 3, module B — admin side).
+// GET /api/admin/cost-params → { params: [current rows] }; a row
+// carries id, version, is_current, state, commodity_class (null =
+// all) and the five cost fields (paise per quintal, except the two
+// pct fields). POST creates the first row for a scope (409 when one
+// already exists — PATCH it instead); PATCH /cost-params/:id versions
+// (new row, version+1; partial PATCH keeps omitted fields).
+export async function adminCostParamsFetch() {
+  return adminFetch('/cost-params');
+}
+
+export async function adminCreateCostParams(body) {
+  return adminFetch('/cost-params', { method: 'POST', body });
+}
+
+export async function adminUpdateCostParams(id, body) {
+  return adminFetch(`/cost-params/${encodeURIComponent(id)}`, { method: 'PATCH', body });
+}
+
 // Moderation (/api/admin/moderation/*). The suspend/reinstate POSTs are
 // the contract: suspend → { user: { id, role, suspended_at },
 // listings_hidden: n }; reinstate → { user: { id, role,
