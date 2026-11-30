@@ -28,8 +28,10 @@
  *   in_app rows 'sent' (the inbox already delivered them).
  * - Templates: Hindi-first (default 'hi'); every title/body is built
  *   ONLY from the payload — a no-data template contains no digits.
- * - Adapters: provider-agnostic interface + stubs only. Brevo (email)
- *   and httpSMS (sms) are NOT wired — the stubs return
+ * - Adapters: provider-agnostic interface + env-gated real adapters
+ *   (see backend/tests/providerAdapters.test.js). Brevo (email) and
+ *   httpSMS (sms) are wired, but INERT without credentials: with no
+ *   BREVO or HTTPSMS env vars set, the stubs return
  *   { ok: false, code: 'PROVIDER_NOT_CONFIGURED' } and make no network
  *   call, import no SDK, read no key.
  *
