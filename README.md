@@ -119,6 +119,7 @@ Note: there used to be a second backend in `Server/` — it was dead (nothing ca
 - Group buying UI prototype
 - Auto-refund processing with Node.js Cron
 - Supabase Auth + PostgreSQL Row Level Security
+- Admin safety: suspend/reinstate is one atomic Postgres RPC (`moderate_user`, `20261130_moderation_atomic.sql` — file only until applied live); median farmer realisation is reported in paise per kg (`median_realisation_unit`); what to watch is documented in `docs/monitoring.md` — no new paid service
 
 ## Tech Stack
 React.js, Tailwind CSS, Node.js, Express.js, Supabase, PostgreSQL

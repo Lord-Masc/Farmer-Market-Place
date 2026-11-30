@@ -40,7 +40,7 @@ const PlatformMetrics = ({ metrics }) => {
           <p className="text-2xl font-black text-green-deep">{formatRupees(metrics.gmv_paise)}</p>
         </div>
         <div className="bg-white rounded-[24px] p-6 shadow-sm">
-          <p className="text-xs text-gray-600 font-bold uppercase tracking-wider mb-1">Median farmer realisation</p>
+          <p className="text-xs text-gray-600 font-bold uppercase tracking-wider mb-1">Median farmer realisation / kg</p>
           <p className="text-2xl font-black text-green-deep">{formatRupees(metrics.median_realisation_paise)}</p>
         </div>
         <div className="bg-white rounded-[24px] p-6 shadow-sm">
@@ -72,8 +72,8 @@ const PlatformMetrics = ({ metrics }) => {
           <p className="font-bold text-gray-500">No mandi data yet — FairPrice (Stage 3) is not live.</p>
         ) : (
           <p className="font-bold text-green-deep">
-            Median realisation {formatRupees(metrics.median_realisation_paise)}
-            {' vs '}mandi modal {formatRupees(metrics.mandi_modal_paise)}
+            Median realisation {formatRupees(metrics.median_realisation_paise)}/kg
+            {' vs '}mandi modal {formatRupees(metrics.mandi_modal_paise == null ? null : metrics.mandi_modal_paise / 100)}/kg
           </p>
         )}
         {metrics.median_realisation_paise == null && metrics.mandi_modal_paise != null && (
