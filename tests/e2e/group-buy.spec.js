@@ -7,20 +7,7 @@
 // the settlement table shows each participant's share of the pooled
 // order total (largest-remainder split, integer paise).
 import { test, expect } from '@playwright/test';
-import { createStore, installMocks, signupAs, dismissFarmerLocationModal, PNG_1X1 } from './mock.js';
-
-async function listWheat(farmer) {
-  await farmer.getByRole('button', { name: '+ List New Crop' }).click();
-  await farmer.getByPlaceholder('Wheat...').fill('Wheat');
-  await farmer.locator('form').locator('input[type="number"]').first().fill('100');
-  await farmer.getByPlaceholder('₹').fill('25');
-  await farmer.getByPlaceholder('Specific field location, village, or warehouse address...').fill('Village Rampur, Mathura');
-  const photoInputs = farmer.locator('input[type="file"]');
-  await photoInputs.nth(0).setInputFiles({ name: 'crop1.png', mimeType: 'image/png', buffer: PNG_1X1 });
-  await photoInputs.nth(1).setInputFiles({ name: 'crop2.png', mimeType: 'image/png', buffer: PNG_1X1 });
-  await farmer.getByRole('button', { name: 'List Harvest' }).click();
-  await expect(farmer.getByText('Your harvest is LIVE in the marketplace!')).toBeVisible();
-}
+import { createStore, installMocks, signupAs, dismissFarmerLocationModal, listWheatCrop } from './mock.js';
 
 test('group buy -> settle', async ({ browser }) => {
   const store = createStore();
@@ -40,7 +27,7 @@ test('group buy -> settle', async ({ browser }) => {
     phone: '9876500001', password: 'mockpass1', role: 'farmer',
   });
   await dismissFarmerLocationModal(seller);
-  await listWheat(seller);
+  await listWheatCrop(seller, store);
   const product = store.products[0];
 
   // 2. Owner opens a group buy: 300 kg of wheat, deadline tomorrow.

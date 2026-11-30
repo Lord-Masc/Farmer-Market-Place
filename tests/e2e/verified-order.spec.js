@@ -14,27 +14,13 @@
 // verify-otp endpoint accepts the transporter (or the farmer, for
 // self-delivery) — so the same user books and then confirms.
 import { test, expect } from '@playwright/test';
-import { createStore, installMocks, signupAs, dismissFarmerLocationModal, dismissBuyerLocationModal, seedAdmin, seedSession, seedTransporter, PNG_1X1, MOCK_SHIPMENT_OTP } from './mock.js';
+import { openMarketplace, signupFarmer, listWheatCrop, orderWheatAsBuyer, approveOrderAsFarmer, payOrderAsBuyer, seedSession, seedTransporter, PNG_1X1, MOCK_SHIPMENT_OTP } from './mock.js';
 
 test('verify -> list -> order -> pay -> book shipment -> OTP delivery -> release', async ({ browser }) => {
-  const store = createStore();
-  const farmerCtx = await browser.newContext();
-  const buyerCtx = await browser.newContext();
-  const adminCtx = await browser.newContext();
-  const farmer = await farmerCtx.newPage();
-  const buyer = await buyerCtx.newPage();
-  const admin = await adminCtx.newPage();
-  await installMocks(farmer, store);
-  await installMocks(buyer, store);
-  await installMocks(admin, store);
-  seedAdmin(store);
+  const { store, farmer, buyer, admin, contexts } = await openMarketplace(browser, { admin: true });
 
   // 1. Farmer signs up, then files a verification document.
-  await signupAs(farmer, {
-    firstName: 'Ramu', lastName: 'Kumar', email: 'farmer@mock.local',
-    phone: '9876500001', password: 'mockpass1', role: 'farmer',
-  });
-  await dismissFarmerLocationModal(farmer);
+  await signupFarmer(farmer);
   const farmerUser = store.users.get('farmer@mock.local');
   seedTransporter(store, farmerUser.id);
   await farmer.goto('/user-profile');
@@ -59,57 +45,17 @@ test('verify -> list -> order -> pay -> book shipment -> OTP delivery -> release
 
   // 3. Farmer lists a crop (2 photos required by the form).
   await farmer.goto('/farmer-dashboard');
-  await farmer.getByRole('button', { name: '+ List New Crop' }).click();
-  await farmer.getByPlaceholder('Wheat...').fill('Wheat');
-  await farmer.locator('form').locator('input[type="number"]').first().fill('100');
-  await farmer.getByPlaceholder('₹').fill('25');
-  await farmer.getByPlaceholder('Specific field location, village, or warehouse address...').fill('Village Rampur, Mathura');
-  const photoInputs = farmer.locator('input[type="file"]');
-  await photoInputs.nth(0).setInputFiles({ name: 'crop1.png', mimeType: 'image/png', buffer: PNG_1X1 });
-  await photoInputs.nth(1).setInputFiles({ name: 'crop2.png', mimeType: 'image/png', buffer: PNG_1X1 });
-  await farmer.getByRole('button', { name: 'List Harvest' }).click();
-  await expect(farmer.getByText('Your harvest is LIVE in the marketplace!')).toBeVisible();
-  expect(store.products).toHaveLength(1);
+  await listWheatCrop(farmer, store);
 
   // 4. Buyer signs up and orders 10 kg of the listing.
-  await signupAs(buyer, {
-    firstName: 'Meera', lastName: 'Sharma', email: 'buyer@mock.local',
-    phone: '9876500002', password: 'mockpass1', role: 'buyer',
-  });
-  await dismissBuyerLocationModal(buyer);
-  await expect(buyer).toHaveURL(/\/buyer-dashboard/);
-  await buyer.goto('/buyer-dashboard?tab=Marketplace');
-  await expect(buyer.getByText('Wheat', { exact: true }).first()).toBeVisible({ timeout: 15000 });
-  await buyer.getByRole('button', { name: 'Order Now →' }).first().click();
-  for (let i = 0; i < 9; i++) {
-    await buyer.getByRole('button', { name: '+', exact: true }).click();
-  }
-  await buyer.getByRole('button', { name: 'Change ✏️' }).nth(1).click();
-  await buyer.getByPlaceholder('Enter full delivery address...').fill('12 MG Road, Mathura, UP');
-  await buyer.getByRole('button', { name: 'Send Order Request →' }).click();
-  await buyer.getByRole('button', { name: 'Send Secure Request →' }).click();
-  await expect(buyer.getByText('Request Sent!')).toBeVisible();
-  expect(store.orders).toHaveLength(1);
-  const order = store.orders[0];
-  expect(order.status).toBe('PENDING');
-  expect(order.total_price).toBe(250); // 10 kg x Rs 25
+  const order = await orderWheatAsBuyer(buyer, store);
 
   // 5. Farmer approves the order.
-  await farmer.goto('/farmer-dashboard?tab=Orders');
-  await expect(farmer.getByText('Wheat').first()).toBeVisible();
-  await farmer.getByRole('button', { name: 'Approve' }).first().click();
-  await expect(farmer.getByText('Waiting for Payment...').first()).toBeVisible();
-  expect(order.status).toBe('CONFIRMED');
+  await approveOrderAsFarmer(farmer, order);
 
   // 6. Buyer pays (Razorpay Checkout is stubbed; the handler fires with
   // fake ids and the mocked backend verifies + holds the payment).
-  await buyer.goto('/buyer-dashboard?tab=My Orders');
-  await buyer.getByRole('button', { name: /Pay Securely ₹250/ }).click();
-  await expect(buyer).toHaveURL(/\/checkout\?orderId=/);
-  await buyer.getByRole('button', { name: '🔒 Pay ₹250 Securely' }).click();
-  await expect(buyer.getByText('Your Razorpay payment has been verified and recorded.')).toBeVisible({ timeout: 15000 });
-  expect(order.status).toBe('PAID');
-  expect(store.payments[0]?.status).toBe('HELD');
+  await payOrderAsBuyer(buyer, store, order);
 
   // 7. Farmer books a shipment with the seeded transporter: quote the
   // flat ₹500 rate, pick a delivery window, book. The order ships.
@@ -151,7 +97,5 @@ test('verify -> list -> order -> pay -> book shipment -> OTP delivery -> release
   expect(store.payments[0]?.status).toBe('RELEASED');
   expect(shipment.status).toBe('delivered');
 
-  await farmerCtx.close();
-  await buyerCtx.close();
-  await adminCtx.close();
+  for (const ctx of contexts) await ctx.close();
 });

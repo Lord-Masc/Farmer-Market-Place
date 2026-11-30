@@ -20,7 +20,7 @@
 // live smoke test (Rishabh, docs/live-test-runbook.md) is the
 // integration check. Nothing here touches production Supabase,
 // Razorpay, or any live endpoint.
-import { test as base } from '@playwright/test';
+import { test as base, expect } from '@playwright/test';
 
 export const MOCK_SUPABASE_URL = 'https://mock.supabase.co';
 export const MOCK_API_URL = 'http://127.0.0.1:5001';
@@ -828,6 +828,97 @@ export async function dismissBuyerLocationModal(page) {
     return; // modal never appeared
   }
   await dismiss.click();
+}
+
+// Shared order-flow steps (CI duplication fix): happy-path, dispute,
+// group-buy and verified-order all walk the same farmer -> list ->
+// buyer -> order -> approve -> pay path with the same fixtures (Ramu /
+// Meera, Wheat 100 kg @ Rs 25, 10 kg order). One copy here; the specs
+// call these instead of repeating the steps. Each helper asserts the
+// step's own success signal.
+export async function openMarketplace(browser, { admin = false } = {}) {
+  const store = createStore();
+  const farmerCtx = await browser.newContext();
+  const buyerCtx = await browser.newContext();
+  const adminCtx = admin ? await browser.newContext() : null;
+  const farmer = await farmerCtx.newPage();
+  const buyer = await buyerCtx.newPage();
+  const adminPage = adminCtx ? await adminCtx.newPage() : null;
+  await installMocks(farmer, store);
+  await installMocks(buyer, store);
+  if (adminPage) {
+    await installMocks(adminPage, store);
+    seedAdmin(store);
+  }
+  return { store, farmer, buyer, admin: adminPage, contexts: [farmerCtx, buyerCtx, adminCtx].filter(Boolean) };
+}
+
+export async function signupFarmer(page) {
+  await signupAs(page, {
+    firstName: 'Ramu', lastName: 'Kumar', email: 'farmer@mock.local',
+    phone: '9876500001', password: 'mockpass1', role: 'farmer',
+  });
+  await dismissFarmerLocationModal(page);
+  await expect(page).toHaveURL(/\/farmer-dashboard/);
+}
+
+export async function listWheatCrop(page, store) {
+  await page.getByRole('button', { name: '+ List New Crop' }).click();
+  await page.getByPlaceholder('Wheat...').fill('Wheat');
+  await page.locator('form').locator('input[type="number"]').first().fill('100');
+  await page.getByPlaceholder('₹').fill('25');
+  await page.getByPlaceholder('Specific field location, village, or warehouse address...').fill('Village Rampur, Mathura');
+  const photoInputs = page.locator('input[type="file"]');
+  await photoInputs.nth(0).setInputFiles({ name: 'crop1.png', mimeType: 'image/png', buffer: PNG_1X1 });
+  await photoInputs.nth(1).setInputFiles({ name: 'crop2.png', mimeType: 'image/png', buffer: PNG_1X1 });
+  await page.getByRole('button', { name: 'List Harvest' }).click();
+  await expect(page.getByText('Your harvest is LIVE in the marketplace!')).toBeVisible();
+  expect(store.products).toHaveLength(1);
+}
+
+export async function orderWheatAsBuyer(page, store) {
+  await signupAs(page, {
+    firstName: 'Meera', lastName: 'Sharma', email: 'buyer@mock.local',
+    phone: '9876500002', password: 'mockpass1', role: 'buyer',
+  });
+  await dismissBuyerLocationModal(page);
+  await expect(page).toHaveURL(/\/buyer-dashboard/);
+  await page.goto('/buyer-dashboard?tab=Marketplace');
+  await expect(page.getByText('Wheat', { exact: true }).first()).toBeVisible({ timeout: 15000 });
+  await page.getByRole('button', { name: 'Order Now →' }).first().click();
+  // Quantity defaults to 1; raise it to 10 kg with the + stepper.
+  for (let i = 0; i < 9; i++) {
+    await page.getByRole('button', { name: '+', exact: true }).click();
+  }
+  // Delivery address is empty for a fresh profile: use the Change button.
+  await page.getByRole('button', { name: 'Change ✏️' }).nth(1).click();
+  await page.getByPlaceholder('Enter full delivery address...').fill('12 MG Road, Mathura, UP');
+  await page.getByRole('button', { name: 'Send Order Request →' }).click();
+  await page.getByRole('button', { name: 'Send Secure Request →' }).click();
+  await expect(page.getByText('Request Sent!')).toBeVisible();
+  expect(store.orders).toHaveLength(1);
+  const order = store.orders[0];
+  expect(order.status).toBe('PENDING');
+  expect(order.total_price).toBe(250); // 10 kg x Rs 25
+  return order;
+}
+
+export async function approveOrderAsFarmer(page, order) {
+  await page.goto('/farmer-dashboard?tab=Orders');
+  await expect(page.getByText('Wheat').first()).toBeVisible();
+  await page.getByRole('button', { name: 'Approve' }).first().click();
+  await expect(page.getByText('Waiting for Payment...').first()).toBeVisible();
+  expect(order.status).toBe('CONFIRMED');
+}
+
+export async function payOrderAsBuyer(page, store, order) {
+  await page.goto('/buyer-dashboard?tab=My Orders');
+  await page.getByRole('button', { name: /Pay Securely ₹250/ }).click();
+  await expect(page).toHaveURL(/\/checkout\?orderId=/);
+  await page.getByRole('button', { name: '🔒 Pay ₹250 Securely' }).click();
+  await expect(page.getByText('Your Razorpay payment has been verified and recorded.')).toBeVisible({ timeout: 15000 });
+  expect(order.status).toBe('PAID');
+  expect(store.payments[0]?.status).toBe('HELD');
 }
 
 export const test = base;
