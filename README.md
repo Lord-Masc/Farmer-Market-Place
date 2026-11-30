@@ -72,6 +72,14 @@ Backend tests at the Stage 10 merge: 457/457 pass, 25 suites
 (`cd backend && npm test -- --runInBand`). Passing unit tests do not
 establish live Razorpay or Supabase integration.
 
+End-to-end UI flows (mocked, no live services): 4 Playwright specs in
+`tests/e2e/` (`npx playwright test --config tests/e2e/playwright.config.js`),
+including the full verified order flow with transporter booking and OTP
+delivery. The live version of that flow is a manual smoke test —
+[docs/live-test-runbook.md](docs/live-test-runbook.md). The Render
+backend is kept warm by a 10-minute keepalive workflow
+(`.github/workflows/keepalive.yml`); `/health` is a plain JSON reply
+with no DB or Razorpay init, and startup logs the bind time.
 FairPrice price alerts now notify: when the twice-daily mandi sync
 fires an alert, the user gets a `price_alert` notification (in-app
 immediately; email/SMS via the worker once providers are configured).

@@ -26,6 +26,10 @@ const { errorHandler } = require('./utils/errors');
 
 const app = express();
 const PORT = process.env.PORT || 5001;
+// Cold-start note: this timestamp is process start; the listen callback
+// below logs how long the server took to bind, so a slow Render wake
+// shows up in the logs instead of silently looking like a hang.
+const BOOT_STARTED_AT = Date.now();
 
 app.disable('x-powered-by');
 
@@ -68,7 +72,10 @@ app.use('/api/notifications', notificationRoutes); // Notifications & communicat
 app.use('/api/transparency', rateLimit({ max: 60 }), transparencyRoutes); // Public transparency dashboard (Stage 10, module I; no auth — aggregated metrics only)
 app.use('/api/fairprice', rateLimit({ max: 60 }), fairPriceRoutes); // FairPrice (Stage 3, module B; public price reads, authed alerts — per-route limits live in the router)
 
-// Health Check
+// Health Check — deliberately lightweight: a plain JSON reply, no DB
+// query, no Razorpay client init, no auth. Render's healthCheckPath
+// (render.yaml) and the keepalive workflow hit this, so it must answer
+// while the rest of the server is still warming up.
 app.get('/health', (req, res) => {
     res.json({ status: 'ok', time: new Date() });
 });
@@ -120,6 +127,6 @@ for (const time of ['30 11 * * *', '30 20 * * *']) {
 }
 
 app.listen(PORT, () => {
-    console.log(`\n✅ Escrow Backend running on http://localhost:${PORT}`);
+    console.log(`\n✅ Escrow Backend running on http://localhost:${PORT} (bound in ${Date.now() - BOOT_STARTED_AT} ms)`);
     console.log(`📡 Health Check: http://localhost:${PORT}/health\n`);
 });
