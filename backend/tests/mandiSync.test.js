@@ -114,6 +114,35 @@ function setup(tables = {}) {
   return { db, job, service };
 }
 
+// Shared fixture for the two alert tests below: 8 days of flat Wheat
+// history at 5000 + one alert (10% rise, yesterday basis), and the sync
+// response that pushes Wheat to 5600 (a 12% rise). One copy; the tests
+// differ only in what they assert after the sync.
+function wheatAlertSetup() {
+    process.env.DATA_GOV_API_KEY = 'test-key';
+  const history = [5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000]
+    .map((m, i) => ({
+      id: `h${i}`, commodity: 'Wheat', variety: '', grade: '', state: 'Uttar Pradesh',
+      district: 'Mathura', mandi: 'Mathura', date: `2026-11-${String(4 + i).padStart(2, '0')}`,
+      min_price: m, max_price: m, modal_price: m, unit: 'quintal',
+      source: 'Agmarknet / data.gov.in', raw: {}, synced_at: '2026-11-12T20:30:00.000Z',
+    }));
+  const { db, job } = setup({
+    mandi_prices: history,
+    price_alerts: [{
+      id: 'a1', user_id: 'u1', commodity: 'Wheat', threshold_pct: 10,
+      basis: 'yesterday', direction: 'rise', last_triggered_date: null,
+    }],
+  });
+  const wheatRow = JSON.stringify({ status: 'ok', total: 1, count: 1, records: [{
+    state: 'Uttar Pradesh', district: 'Mathura', market: 'Mathura', commodity: 'Wheat',
+    variety: '', grade: '', arrival_date: '12/11/2026',
+    min_price: '5500', max_price: '5700', modal_price: '5600',
+  }] });
+  const fetchImpl = async () => ({ ok: true, text: async () => wheatRow });
+  return { db, job, fetchImpl };
+}
+
 describe('parseOgdResponse', () => {
   test('JSON body -> records array (verified field names)', () => {
     const { job } = setup();
@@ -293,27 +322,7 @@ describe('runMandiSync', () => {
   });
 
   test('a real threshold crossing fires the alert after sync', async () => {
-    process.env.DATA_GOV_API_KEY = 'test-key';
-    const history = [5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000]
-      .map((m, i) => ({
-        id: `h${i}`, commodity: 'Wheat', variety: '', grade: '', state: 'Uttar Pradesh',
-        district: 'Mathura', mandi: 'Mathura', date: `2026-11-${String(4 + i).padStart(2, '0')}`,
-        min_price: m, max_price: m, modal_price: m, unit: 'quintal',
-        source: 'Agmarknet / data.gov.in', raw: {}, synced_at: '2026-11-12T20:30:00.000Z',
-      }));
-    const { db, job } = setup({
-      mandi_prices: history,
-      price_alerts: [{
-        id: 'a1', user_id: 'u1', commodity: 'Wheat', threshold_pct: 10,
-        basis: 'yesterday', direction: 'rise', last_triggered_date: null,
-      }],
-    });
-    const wheatRow = JSON.stringify({ status: 'ok', total: 1, count: 1, records: [{
-      state: 'Uttar Pradesh', district: 'Mathura', market: 'Mathura', commodity: 'Wheat',
-      variety: '', grade: '', arrival_date: '12/11/2026',
-      min_price: '5500', max_price: '5700', modal_price: '5600',
-    }] });
-    const fetchImpl = async () => ({ ok: true, text: async () => wheatRow });
+    const { db, job, fetchImpl } = wheatAlertSetup();
     const summary = await job.runMandiSync({ fetchImpl, states: ['Uttar Pradesh'], sleepImpl: async () => {} });
     expect(summary.ok).toBe(true);
     expect(summary.alerts.fired.map((f) => f.alertId)).toEqual(['a1']);
@@ -321,27 +330,7 @@ describe('runMandiSync', () => {
   });
 
   test('a fired alert emits exactly one price_alert notification, and a re-run emits zero', async () => {
-    process.env.DATA_GOV_API_KEY = 'test-key';
-    const history = [5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000]
-      .map((m, i) => ({
-        id: `h${i}`, commodity: 'Wheat', variety: '', grade: '', state: 'Uttar Pradesh',
-        district: 'Mathura', mandi: 'Mathura', date: `2026-11-${String(4 + i).padStart(2, '0')}`,
-        min_price: m, max_price: m, modal_price: m, unit: 'quintal',
-        source: 'Agmarknet / data.gov.in', raw: {}, synced_at: '2026-11-12T20:30:00.000Z',
-      }));
-    const { db, job } = setup({
-      mandi_prices: history,
-      price_alerts: [{
-        id: 'a1', user_id: 'u1', commodity: 'Wheat', threshold_pct: 10,
-        basis: 'yesterday', direction: 'rise', last_triggered_date: null,
-      }],
-    });
-    const wheatRow = JSON.stringify({ status: 'ok', total: 1, count: 1, records: [{
-      state: 'Uttar Pradesh', district: 'Mathura', market: 'Mathura', commodity: 'Wheat',
-      variety: '', grade: '', arrival_date: '12/11/2026',
-      min_price: '5500', max_price: '5700', modal_price: '5600',
-    }] });
-    const fetchImpl = async () => ({ ok: true, text: async () => wheatRow });
+    const { db, job, fetchImpl } = wheatAlertSetup();
     const notified = [];
     const notifyImpl = async (args) => {
       notified.push(args);
