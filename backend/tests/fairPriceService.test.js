@@ -257,15 +257,20 @@ describe('computeNetEarnings', () => {
 
 describe('getLatestPrice', () => {
   test('latest date wins; primary is the deterministic first row (mandi ASC)', async () => {
+    // Dates are relative to today (same UTC-day math as freshnessFor):
+    // the old hard-coded 2026-11-12 fixture went stale on 2026-11-14
+    // and failed CI on every branch after that.
+    const today = new Date().toISOString().slice(0, 10);
+    const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
     const { service } = setup({
       mandi_prices: [
-        mandiRow({ mandi: 'Mukkom Market', date: '2026-11-12', modal_price: 5400 }),
-        mandiRow({ mandi: 'Kochi', date: '2026-11-12', modal_price: 5300 }),
-        mandiRow({ mandi: 'Mukkom Market', date: '2026-11-11', modal_price: 5000 }),
+        mandiRow({ mandi: 'Mukkom Market', date: today, modal_price: 5400 }),
+        mandiRow({ mandi: 'Kochi', date: today, modal_price: 5300 }),
+        mandiRow({ mandi: 'Mukkom Market', date: yesterday, modal_price: 5000 }),
       ],
     });
     const r = await service.getLatestPrice('Onion');
-    expect(r.date).toBe('2026-11-12');
+    expect(r.date).toBe(today);
     expect(r.prices).toHaveLength(2);
     expect(r.primary.mandi).toBe('Kochi');
     expect(r.source).toBe('Agmarknet / data.gov.in');
