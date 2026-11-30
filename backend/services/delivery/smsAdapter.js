@@ -1,21 +1,33 @@
 'use strict';
-// SMS delivery adapter (Stage 9, module H) — interface + httpSMS stub.
+// SMS delivery adapter (Stage 9, module H) — interface + httpSMS stub
+// + env-gated real httpSMS adapter.
 //
-// NO DELIVERY PROVIDER IS ASSUMED. httpSMS is the ready hook (its key
-// is a known pending item on Rishabh's side — see the roadmap Stage 9
-// notes) but it is NOT wired: there is no httpSMS key in this
-// codebase, no httpSMS SDK dependency, and this stub makes no network
-// call. Until he supplies a key through the normal env-var flow, every
-// SMS send fails closed with PROVIDER_NOT_CONFIGURED — never a fake
-// "sent". Wiring the real adapter means: read the key once, call the
-// httpSMS HTTP API, and return { ok: true } only on a real provider
-// acceptance — none of that exists here on purpose.
+// httpSMS is the ready hook (its key is a known pending item on
+// Rishabh's side — see the roadmap Stage 9 notes) but the real adapter
+// is INERT without credentials: getSmsAdapter() returns the stub — and
+// every send fails closed with PROVIDER_NOT_CONFIGURED, never a fake
+// "sent" — whenever HTTPSMS_API_KEY or HTTPSMS_FROM is unset. Both
+// come from process.env ONLY (Render env vars at runtime), never from
+// a file, and are never logged. No httpSMS SDK is added: the adapter
+// calls the httpSMS HTTP API (POST https://api.httpsms.com/v1/messages/send,
+// `x-api-key` header, body { from, to, content }) with fetch, and
+// returns { ok: true } only on a real provider acceptance (200/202).
+// httpSMS routes through a gateway phone on Rishabh's account: a key
+// alone is not enough — the account also needs a phone linked
+// (https://httpsms.com/settings) or the provider answers 401/404 and
+// the send surfaces as HTTPSMS_HTTP_<status>, never as a silent drop.
 //
 // The single adapter interface every SMS provider must satisfy:
 //   isConfigured() -> boolean
 //   send({ notification, to }) -> { ok: boolean, code?: string }
 // `notification` is the notifications row (id, type, title, body,
 // payload); `to` is the recipient's phone number from profiles.
+//
+// Activation (Rishabh's step — no key exists in this repo or in the
+// vault): set HTTPSMS_API_KEY + HTTPSMS_FROM (the gateway phone
+// number, E.164) in the Render dashboard and redeploy. Until then the
+// notification worker keeps failing SMS rows closed with
+// PROVIDER_NOT_CONFIGURED, exactly as before.
 
 class HttpSmsStubAdapter {
   constructor() {
@@ -32,13 +44,64 @@ class HttpSmsStubAdapter {
   }
 }
 
-// One adapter for the whole process. Today that is always the stub.
+// Real httpSMS adapter. fetchImpl is injectable so tests never hit the
+// network; production passes nothing and uses the global fetch.
+class HttpSmsAdapter {
+  constructor({ apiKey, from, fetchImpl = fetch } = {}) {
+    this.name = 'httpsms';
+    this.apiKey = apiKey;
+    this.from = from;
+    this.fetchImpl = fetchImpl;
+  }
+
+  isConfigured() {
+    return Boolean(this.apiKey && this.from);
+  }
+
+  // { ok: true } only on a 200/202 from httpSMS (202 = queued for the
+  // gateway phone). A non-2xx is the provider's status as the code
+  // (HTTPSMS_HTTP_<status>); a network failure is HTTPSMS_ERROR.
+  // Never throws, never claims a send that did not happen.
+  async send({ notification, to } = {}) {
+    if (!notification || !to) return { ok: false, code: 'HTTPSMS_INVALID_INPUT' };
+    const parts = [notification.title, notification.body].filter(Boolean);
+    const content = parts.join(': ');
+    if (!content) return { ok: false, code: 'HTTPSMS_INVALID_INPUT' };
+    let res;
+    try {
+      res = await this.fetchImpl('https://api.httpsms.com/v1/messages/send', {
+        method: 'POST',
+        headers: {
+          'x-api-key': this.apiKey,
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ from: this.from, to, content }),
+      });
+    } catch {
+      return { ok: false, code: 'HTTPSMS_ERROR' };
+    }
+    if (res.ok) return { ok: true };
+    return { ok: false, code: `HTTPSMS_HTTP_${res.status}` };
+  }
+}
+
+// One adapter for the whole process. Credentials are read at CALL time
+// (not require time) so a redeploy with the env vars set picks the real
+// adapter up with no code change — and so tests can toggle it. The
+// default export stays the stub singleton, so existing callers that
+// require this module directly keep the old fail-closed behaviour when
+// no credentials are set.
 const adapter = new HttpSmsStubAdapter();
 
-function getSmsAdapter() {
-  return adapter;
+function getSmsAdapter(opts = {}) {
+  const apiKey = (opts.apiKey ?? process.env.HTTPSMS_API_KEY ?? '').trim();
+  const from = (opts.from ?? process.env.HTTPSMS_FROM ?? '').trim();
+  if (!apiKey || !from) return adapter;
+  return new HttpSmsAdapter({ apiKey, from, fetchImpl: opts.fetchImpl });
 }
 
 module.exports = adapter;
 module.exports.HttpSmsStubAdapter = HttpSmsStubAdapter;
+module.exports.HttpSmsAdapter = HttpSmsAdapter;
 module.exports.getSmsAdapter = getSmsAdapter;
