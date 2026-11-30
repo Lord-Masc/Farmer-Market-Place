@@ -266,3 +266,9 @@ Never mark a check passed unless it was executed. Mocked tests do not establish 
 - Backend tests: `cd backend && npm test -- --runInBand` → 561/562 (the 1 failure is the pre-existing date-sensitive `fairPriceService.test.js:272`, same as baseline at origin/main `221e44e`).
 - Frontend build: `npm run build` → ✓ (only the pre-existing chunk-size warning). Lint: `npm run lint` → 3626 problems, exactly the baseline.
 - NOT verified: no live payment, no live Supabase/Razorpay/backend call — the live smoke test is Rishabh's step (`docs/live-test-runbook.md`). The keepalive workflow has not fired yet (first scheduled run is after merge).
+## Upgrade PR 1 evidence — provider adapters live (2026-11-30, branch `feat/provider-adapters-live`)
+- Backend tests: `cd backend && npm test -- --runInBand` → 575/576 pass, 30 suites (baseline at origin/main `221e44e`: 561/562, 29 suites; +14 new tests in `providerAdapters.test.js`, all pass). The 1 failure is PRE-EXISTING and date-sensitive: `fairPriceService.test.js:272` expects `freshness.isStale` false for a fixture dated 2026-11-13 — on 2026-11-30 that data is stale, so it fails at baseline too (verified before any change). Not touched by this PR.
+- Frontend build: `npm run build` → ✓ built in 3.08s (only the pre-existing chunk-size warning).
+- Frontend lint: `npm run lint` → 3750 problems vs 3626 baseline (+124, ALL `no-undef` — the pre-existing eslint-config class; zero `no-unused-vars` in touched files after fixing 2 unused `catch (err)` bindings in the new adapters).
+- Secrets: grep over the branch diff → clean (only env-var NAMES + the pre-existing `test-secret` dummies in tests; no key value anywhere). `git diff --check` clean.
+- NOT verified: no live call to Groq, Brevo, or httpSMS (tests mock fetch); activation needs Rishabh's keys in Render (see HANDOVER PR 1 entry).
