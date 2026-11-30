@@ -29,13 +29,11 @@
 // notification worker keeps failing SMS rows closed with
 // PROVIDER_NOT_CONFIGURED, exactly as before.
 
-class HttpSmsStubAdapter {
-  constructor() {
-    this.name = 'httpsms-stub';
-  }
+const { postJson, StubAdapter, readEnvValue } = require('./httpProvider');
 
-  isConfigured() {
-    return false;
+class HttpSmsStubAdapter extends StubAdapter {
+  constructor() {
+    super('httpsms-stub');
   }
 
   // Never claims a send — returns the honest failure, always.
@@ -67,22 +65,23 @@ class HttpSmsAdapter {
     const parts = [notification.title, notification.body].filter(Boolean);
     const content = parts.join(': ');
     if (!content) return { ok: false, code: 'HTTPSMS_INVALID_INPUT' };
-    let res;
+    let result;
     try {
-      res = await this.fetchImpl('https://api.httpsms.com/v1/messages/send', {
-        method: 'POST',
+      result = await postJson({
+        url: 'https://api.httpsms.com/v1/messages/send',
         headers: {
           'x-api-key': this.apiKey,
           Accept: 'application/json',
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ from: this.from, to, content }),
+        body: { from: this.from, to, content },
+        fetchImpl: this.fetchImpl,
       });
     } catch {
       return { ok: false, code: 'HTTPSMS_ERROR' };
     }
-    if (res.ok) return { ok: true };
-    return { ok: false, code: `HTTPSMS_HTTP_${res.status}` };
+    if (result.ok) return { ok: true };
+    return { ok: false, code: `HTTPSMS_HTTP_${result.status}` };
   }
 }
 
@@ -95,8 +94,8 @@ class HttpSmsAdapter {
 const adapter = new HttpSmsStubAdapter();
 
 function getSmsAdapter(opts = {}) {
-  const apiKey = (opts.apiKey ?? process.env.HTTPSMS_API_KEY ?? '').trim();
-  const from = (opts.from ?? process.env.HTTPSMS_FROM ?? '').trim();
+  const apiKey = readEnvValue(opts.apiKey, 'HTTPSMS_API_KEY');
+  const from = readEnvValue(opts.from, 'HTTPSMS_FROM');
   if (!apiKey || !from) return adapter;
   return new HttpSmsAdapter({ apiKey, from, fetchImpl: opts.fetchImpl });
 }
