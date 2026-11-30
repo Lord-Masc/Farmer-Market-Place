@@ -98,10 +98,18 @@ function applyPostgrestFilters(rows, params) {
     if (key === 'select' || key === 'order' || key === 'limit' || key === 'offset') continue;
     const eq = value.match(/^eq\.(.*)$/);
     const inMatch = value.match(/^in\.\((.*)\)$/);
+    const ilike = value.match(/^ilike\.(.*)$/);
     if (eq) out = out.filter((r) => String(r[key]) === decodeURIComponent(eq[1]));
     else if (inMatch) {
       const set = new Set(inMatch[1].split(',').map((v) => decodeURIComponent(v)));
       out = out.filter((r) => set.has(String(r[key])));
+    } else if (ilike) {
+      // Case-insensitive substring match; % wildcards are stripped, so a
+      // search for 'wheat' matches 'Wheat' and 'Wheat Flour' alike.
+      // (No decodeURIComponent here: URLSearchParams already decoded the
+      // value, and a literal % would throw URIError.)
+      const needle = ilike[1].replace(/%/g, '').toLowerCase();
+      out = out.filter((r) => String(r[key] ?? '').toLowerCase().includes(needle));
     }
     // Unknown operators are ignored: the mock answers with the full set.
   }
@@ -231,7 +239,22 @@ export async function installMocks(page, store) {
         }
         return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rows[0]) });
       }
-      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rows) });
+      // Range paging (PostgREST limit/offset, set by supabase-js .range()).
+      // The total is taken before slicing so a count=exact request can
+      // answer with a real Content-Range header like the live API does.
+      const total = rows.length;
+      const limit = params.has('limit') ? Number(params.get('limit')) : null;
+      const offset = params.has('offset') ? Number(params.get('offset')) : 0;
+      const page = limit == null ? rows : rows.slice(offset, offset + limit);
+      const headers = {};
+      if ((req.headers().prefer || '').includes('count=exact') && page.length > 0) {
+        headers['content-range'] = `${offset}-${offset + page.length - 1}/${total}`;
+        // Cross-origin fetch hides non-safelisted headers unless exposed —
+        // the live PostgREST answers with this header, so the mock must
+        // too, or supabase-js reads count as null.
+        headers['access-control-expose-headers'] = 'Content-Range';
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', headers, body: JSON.stringify(page) });
     }
 
     if (req.method() === 'POST') {

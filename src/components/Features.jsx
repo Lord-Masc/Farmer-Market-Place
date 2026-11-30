@@ -81,7 +81,7 @@ const Features = () => {
               <div className={`w-[52px] h-[52px] rounded-[14px] mb-[1.3rem] flex items-center justify-center text-[1.4rem] ${feature.bgClass}`}>
                 {feature.icon}
               </div>
-              <h4 className="font-playfair text-[1.15rem] font-bold text-green-deep mb-3">{feature.title}</h4>
+              <h3 className="font-playfair text-[1.15rem] font-bold text-green-deep mb-3">{feature.title}</h3>
               <p className="font-dmsans text-[0.88rem] font-light text-[#4a4a4a] leading-[1.65]">{feature.desc}</p>
             </div>
           ))}

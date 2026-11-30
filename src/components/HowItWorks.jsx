@@ -26,7 +26,7 @@ const HowItWorks = () => {
                   {step.num}
                 </div>
                 <div>
-                  <h4 className="text-[1rem] font-semibold text-white font-dmsans mb-1">{step.title}</h4>
+                  <h3 className="text-[1rem] font-semibold text-white font-dmsans mb-1">{step.title}</h3>
                   <p className="text-[0.87rem] font-light text-white/55 leading-[1.6] font-dmsans">{step.desc}</p>
                 </div>
               </div>

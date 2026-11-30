@@ -12,6 +12,9 @@ export default {
         'green-fresh': '#52b788',
         'amber': '#e9a84c',
         'amber-light': '#f4c87a',
+        // Darker amber for text on light backgrounds: #e9a84c on cream is
+        // 1.9:1 (fails WCAG AA); this passes 4.5:1 on cream and white.
+        'amber-deep': '#8a5a12',
         'cream': '#fdf6ec',
         'cream-dark': '#f0e8d5',
         'soil': '#7a4f2e',
