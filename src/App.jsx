@@ -25,6 +25,7 @@ import Notifications from './pages/Notifications';
 import VerificationQueue from './pages/admin/VerificationQueue';
 import AdminDashboard from './pages/admin/Dashboard';
 import AdminMetrics from './pages/admin/Metrics';
+import CostParams from './pages/admin/CostParams';
 import Moderation from './pages/admin/Moderation';
 import Reconciliation from './pages/admin/Reconciliation';
 import Transparency from './pages/Transparency';
@@ -63,6 +64,7 @@ function App() {
             <Route path="/admin/verifications" element={<VerificationQueue />} />
             <Route path="/admin" element={<AdminDashboard />} />
             <Route path="/admin/metrics" element={<AdminMetrics />} />
+            <Route path="/admin/cost-params" element={<CostParams />} />
             <Route path="/admin/moderation" element={<Moderation />} />
             <Route path="/admin/reconciliation" element={<Reconciliation />} />
             <Route path="/transparency" element={<Transparency />} />

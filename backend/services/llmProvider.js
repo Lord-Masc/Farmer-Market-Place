@@ -22,6 +22,7 @@
 // vault): set GROQ_API_KEY (and optionally GROQ_MODEL) in the Render
 // dashboard and redeploy. Until then every call fails closed.
 const { AppError } = require('../utils/errors');
+const { postJson, StubAdapter, readEnvValue } = require('./delivery/httpProvider');
 
 const GROQ_API_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
@@ -36,13 +37,9 @@ function notConfigured() {
 }
 
 // The single adapter interface every provider must satisfy.
-class GroqStubProvider {
+class GroqStubProvider extends StubAdapter {
   constructor() {
-    this.name = 'groq-stub';
-  }
-
-  isConfigured() {
-    return false;
+    super('groq-stub');
   }
 
   // Never returns a fabricated answer — rejects, always.
@@ -77,15 +74,16 @@ class GroqProvider {
     messages.push({ role: 'user', content: prompt });
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), GROQ_TIMEOUT_MS);
-    let res;
+    let result;
     try {
-      res = await this.fetchImpl(GROQ_API_URL, {
-        method: 'POST',
+      result = await postJson({
+        url: GROQ_API_URL,
         headers: {
           Authorization: `Bearer ${this.apiKey}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ model: this.model, messages }),
+        body: { model: this.model, messages },
+        fetchImpl: this.fetchImpl,
         signal: controller.signal,
       });
     } catch (err) {
@@ -97,10 +95,10 @@ class GroqProvider {
       );
     }
     clearTimeout(timer);
-    if (!res.ok) {
+    if (!result.ok) {
       throw new AppError(502, 'LLM_UPSTREAM_ERROR', 'The AI provider returned an error.');
     }
-    const data = await res.json().catch(() => null);
+    const data = result.json;
     const text = data && data.choices && data.choices[0]
       && data.choices[0].message && data.choices[0].message.content;
     if (typeof text !== 'string' || !text.trim()) {
@@ -114,7 +112,7 @@ class GroqProvider {
 // (not require time) so a redeploy with the env var set picks the real
 // adapter up with no code change — and so tests can toggle it.
 function getLlmProvider(opts = {}) {
-  const apiKey = (opts.apiKey ?? process.env.GROQ_API_KEY ?? '').trim();
+  const apiKey = readEnvValue(opts.apiKey, 'GROQ_API_KEY');
   if (!apiKey) return new GroqStubProvider();
   return new GroqProvider({
     apiKey,

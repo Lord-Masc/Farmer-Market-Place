@@ -120,7 +120,7 @@ const SignUp = () => {
   };
 
   return (
-    <div className="min-h-screen font-dmsans flex items-center justify-center bg-cream px-4 py-12 relative overflow-hidden">
+    <main className="min-h-screen font-dmsans flex items-center justify-center bg-cream px-4 py-12 relative overflow-hidden">
       {/* Background blobs matching the hero section */}
       <div className="absolute top-[-10%] right-[-10%] w-[400px] h-[400px] bg-green-fresh blur-[80px] opacity-15 rounded-full animate-float z-0" />
       <div className="absolute bottom-[-10%] left-[-5%] w-[350px] h-[350px] bg-amber blur-[80px] opacity-15 rounded-full animate-float z-0" style={{ animationDelay: '-3s' }} />
@@ -130,7 +130,7 @@ const SignUp = () => {
         <div className="text-center mb-8">
           <Link to="/" className="font-playfair text-[1.8rem] font-black cursor-pointer inline-block mb-6">
             <span className="text-green-deep">Agro</span>
-            <span className="text-amber">Connect</span>
+            <span className="text-amber-deep">Connect</span>
           </Link>
           <h2 className="font-playfair text-2xl font-bold text-green-deep mb-2">Create Your Account</h2>
           <p className="text-[#4a4a4a] text-sm">Join the network connecting field to fork</p>
@@ -141,14 +141,14 @@ const SignUp = () => {
           <button 
             type="button"
             onClick={() => setRole('buyer')}
-            className={`flex-1 py-2.5 text-sm font-bold rounded-lg transition-all duration-300 ${role === 'buyer' ? 'bg-white text-green-deep shadow-sm' : 'text-gray-500'}`}
+            className={`flex-1 py-2.5 text-sm font-bold rounded-lg transition-all duration-300 ${role === 'buyer' ? 'bg-white text-green-deep shadow-sm' : 'text-[#4a4a4a]'}`}
           >
             🛒 I'm a Buyer
           </button>
           <button 
             type="button"
             onClick={() => setRole('farmer')}
-            className={`flex-1 py-2.5 text-sm font-bold rounded-lg transition-all duration-300 ${role === 'farmer' ? 'bg-white text-green-deep shadow-sm' : 'text-gray-500'}`}
+            className={`flex-1 py-2.5 text-sm font-bold rounded-lg transition-all duration-300 ${role === 'farmer' ? 'bg-white text-green-deep shadow-sm' : 'text-[#4a4a4a]'}`}
           >
             👨‍🌾 I'm a Farmer
           </button>
@@ -206,7 +206,7 @@ const SignUp = () => {
           <div className="space-y-1.5 text-left sm:col-span-2">
             <label className="text-sm font-medium text-green-deep block" htmlFor="phone-number">Phone Number</label>
             <div className="flex gap-2">
-              <span className="bg-cream-dark rounded-xl px-3 py-3 text-sm text-gray-500 font-medium">+91</span>
+              <span className="bg-cream-dark rounded-xl px-3 py-3 text-sm text-[#4a4a4a] font-medium">+91</span>
               <input 
                 type="tel" 
                 required
@@ -236,7 +236,7 @@ const SignUp = () => {
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
                 aria-label={showPassword ? 'Hide password' : 'Show password'}
-                className="absolute right-4 top-1/2 -translate-y-1/2 text-lg opacity-50 hover:opacity-100 transition-opacity"
+                className="absolute right-4 top-1/2 -translate-y-1/2 min-h-6 min-w-6 p-1 flex items-center justify-center text-lg opacity-50 hover:opacity-100 transition-opacity"
               >
                 {showPassword ? '👁️' : '🔒'}
               </button>
@@ -369,7 +369,7 @@ const SignUp = () => {
       <Link to="/" className="absolute top-6 left-6 flex items-center gap-2 text-green-deep text-sm font-semibold hover:text-amber transition-colors duration-200 z-20">
         <span>←</span> Back to Home
       </Link>
-    </div>
+    </main>
   );
 };
 

@@ -123,6 +123,10 @@ const AdminDashboard = () => {
                 <h2 className="font-playfair text-xl font-bold text-green-deep mb-2">Platform metrics</h2>
                 <p className="font-bold text-gray-500">Orders, GMV, realisation vs mandi, group selling, notifications.</p>
               </Link>
+              <Link to="/admin/cost-params" className="block bg-white rounded-[24px] p-6 shadow-sm hover:border-green-fresh border border-transparent transition-all">
+                <h2 className="font-playfair text-xl font-bold text-green-deep mb-2">Cost parameters</h2>
+                <p className="font-bold text-gray-500">FairPrice net-earnings assumptions (estimated) — edit versions them.</p>
+              </Link>
             </section>
           </div>
         )}

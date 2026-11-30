@@ -23,7 +23,7 @@ const Navbar = () => {
     <nav className="fixed top-0 left-0 w-full z-[100] animate-slideDown flex items-center justify-between px-[5%] py-[1.2rem] bg-cream/92 backdrop-blur-[12px] border-b border-amber/20">
       <Link to="/" className="font-playfair text-[1.7rem] font-black cursor-pointer">
         <span className="text-green-deep">Agro</span>
-        <span className="text-amber">Connect</span>
+        <span className="text-amber-deep">Connect</span>
       </Link>
 
       <div className="hidden lg:flex items-center gap-[2.5rem]">

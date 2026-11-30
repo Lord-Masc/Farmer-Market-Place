@@ -61,6 +61,7 @@ export function createStore() {
     payments: [], // { id, order_id, status }
     disputes: [], // { id, order_id, buyer_id, farmer_id, category, status, ... }
     disputeMessages: [], // { id, dispute_id, author_id, author_role, body, created_at }
+    costParams: [], // { id, version, is_current, state, commodity_class, transport/packaging/platform_fee_paise_per_quintal, commission_pct, wastage_pct }
     groupBuys: [], // { id, owner_id, crop, threshold_quantity, unit, deadline, status, total_quantity, ... }
     groupParticipants: [], // { id, group_buy_id, user_id, contribution_quantity, share }
     settlements: [], // { id, group_buy_id, participant_id, amount_paise, status }
@@ -98,10 +99,18 @@ function applyPostgrestFilters(rows, params) {
     if (key === 'select' || key === 'order' || key === 'limit' || key === 'offset') continue;
     const eq = value.match(/^eq\.(.*)$/);
     const inMatch = value.match(/^in\.\((.*)\)$/);
+    const ilike = value.match(/^ilike\.(.*)$/);
     if (eq) out = out.filter((r) => String(r[key]) === decodeURIComponent(eq[1]));
     else if (inMatch) {
       const set = new Set(inMatch[1].split(',').map((v) => decodeURIComponent(v)));
       out = out.filter((r) => set.has(String(r[key])));
+    } else if (ilike) {
+      // Case-insensitive substring match; % wildcards are stripped, so a
+      // search for 'wheat' matches 'Wheat' and 'Wheat Flour' alike.
+      // (No decodeURIComponent here: URLSearchParams already decoded the
+      // value, and a literal % would throw URIError.)
+      const needle = ilike[1].replace(/%/g, '').toLowerCase();
+      out = out.filter((r) => String(r[key] ?? '').toLowerCase().includes(needle));
     }
     // Unknown operators are ignored: the mock answers with the full set.
   }
@@ -231,7 +240,22 @@ export async function installMocks(page, store) {
         }
         return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rows[0]) });
       }
-      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rows) });
+      // Range paging (PostgREST limit/offset, set by supabase-js .range()).
+      // The total is taken before slicing so a count=exact request can
+      // answer with a real Content-Range header like the live API does.
+      const total = rows.length;
+      const limit = params.has('limit') ? Number(params.get('limit')) : null;
+      const offset = params.has('offset') ? Number(params.get('offset')) : 0;
+      const page = limit == null ? rows : rows.slice(offset, offset + limit);
+      const headers = {};
+      if ((req.headers().prefer || '').includes('count=exact') && page.length > 0) {
+        headers['content-range'] = `${offset}-${offset + page.length - 1}/${total}`;
+        // Cross-origin fetch hides non-safelisted headers unless exposed —
+        // the live PostgREST answers with this header, so the mock must
+        // too, or supabase-js reads count as null.
+        headers['access-control-expose-headers'] = 'Content-Range';
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', headers, body: JSON.stringify(page) });
     }
 
     if (req.method() === 'POST') {
@@ -520,6 +544,70 @@ export async function installMocks(page, store) {
         return json(200, { group_buy_id: group.id, settlements, total_paise: totalPaise });
       }
       return json(404, { error: `mock: unhandled group route ${path}` });
+    }
+
+    // Admin dashboard feeds (Dashboard.jsx loads all four on mount;
+    // the disputes stats call has a .catch(() => null) in the page, so
+    // no handler is needed for it). Metrics null renders "No data yet".
+    if (path === '/admin/metrics' && req.method() === 'GET') {
+      return json(200, { metrics: null });
+    }
+    if (path === '/admin/reconciliation' && req.method() === 'GET') {
+      return json(200, { stuck: [] });
+    }
+    if (path === '/admin/verifications' && req.method() === 'GET') {
+      return json(200, { data: [], pagination: { total: 0 } });
+    }
+
+    // Admin cost parameters (Stage 3): list current rows, create the
+    // first row for a scope, PATCH versions (old row off, new row
+    // version+1). Mirrors fairPriceService: partial PATCH keeps omitted
+    // fields; a scope clash 409s.
+    if (path === '/admin/cost-params' && req.method() === 'GET') {
+      const params = store.costParams.filter((p) => p.is_current);
+      return json(200, { params });
+    }
+    if (path === '/admin/cost-params' && req.method() === 'POST') {
+      const b = body();
+      const scope = (r) => (r.state || null) === (b.state || null) && (r.commodity_class || null) === (b.commodity_class || null);
+      if (store.costParams.some((r) => r.is_current && scope(r))) {
+        return json(409, { error: 'Cost parameters already exist for this scope — PATCH the existing row to version them.', code: 'COST_PARAMS_EXIST' });
+      }
+      const row = {
+        id: nextId('costparam'), version: 1, is_current: true,
+        state: b.state || null, commodity_class: b.commodity_class || null,
+        transport_paise_per_quintal: b.transport_paise_per_quintal,
+        packaging_paise_per_quintal: b.packaging_paise_per_quintal,
+        platform_fee_paise_per_quintal: b.platform_fee_paise_per_quintal,
+        commission_pct: b.commission_pct, wastage_pct: b.wastage_pct,
+        created_by: callerId, created_at: new Date().toISOString(),
+      };
+      store.costParams.push(row);
+      return json(201, { param: row });
+    }
+    const costParamMatch = path.match(/^\/admin\/cost-params\/([^/]+)$/);
+    if (costParamMatch && req.method() === 'PATCH') {
+      const old = store.costParams.find((r) => r.id === costParamMatch[1] && r.is_current);
+      if (!old) return json(404, { error: 'Cost parameters not found or not current.', code: 'COST_PARAMS_NOT_FOUND' });
+      const b = body();
+      const merged = {
+        transport_paise_per_quintal: b.transport_paise_per_quintal ?? old.transport_paise_per_quintal,
+        packaging_paise_per_quintal: b.packaging_paise_per_quintal ?? old.packaging_paise_per_quintal,
+        platform_fee_paise_per_quintal: b.platform_fee_paise_per_quintal ?? old.platform_fee_paise_per_quintal,
+        commission_pct: b.commission_pct ?? old.commission_pct,
+        wastage_pct: b.wastage_pct ?? old.wastage_pct,
+        state: b.state ?? old.state,
+        commodity_class: b.commodity_class ?? old.commodity_class,
+      };
+      const clash = store.costParams.some((r) => r.is_current && r.id !== old.id
+        && (r.state || null) === (merged.state || null) && (r.commodity_class || null) === (merged.commodity_class || null));
+      if (clash) {
+        return json(409, { error: 'Cost parameters already exist for this scope — PATCH that row instead.', code: 'COST_PARAMS_EXIST' });
+      }
+      old.is_current = false;
+      const row = { ...old, ...merged, id: nextId('costparam'), version: (old.version || 1) + 1, is_current: true, created_by: callerId, created_at: new Date().toISOString() };
+      store.costParams.push(row);
+      return json(200, { param: row });
     }
 
     // Anything else the UI calls that the mock does not model yet: fail

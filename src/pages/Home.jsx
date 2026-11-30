@@ -15,12 +15,14 @@ const Home = () => {
   return (
     <div className="font-dmsans text-[#4a4a4a] bg-cream">
       <Navbar />
-      <Hero />
-      <TrustBar />
-      <Features />
-      <HowItWorks />
-      <Roles />
-      <CTA />
+      <main>
+        <Hero />
+        <TrustBar />
+        <Features />
+        <HowItWorks />
+        <Roles />
+        <CTA />
+      </main>
       <Footer />
     </div>
   );

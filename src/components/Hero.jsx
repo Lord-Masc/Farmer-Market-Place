@@ -53,7 +53,7 @@ const Hero = () => {
 
           <h1 className="font-playfair text-[clamp(2.8rem,5vw,4.2rem)] font-black leading-[1.1] text-green-deep animate-fadeUp" style={{ animationDelay: '0.35s', opacity: 0 }}>
             Farm Fresh, <br />
-            <span className="italic text-amber">Straight</span> <br />
+            <span className="italic text-amber-deep">Straight</span> <br />
             to Your Door
           </h1>
 
@@ -74,7 +74,7 @@ const Hero = () => {
             ].map((stat, idx) => (
               <div key={idx} className="flex flex-col">
                 <span className="font-playfair text-[2rem] font-bold text-green-deep leading-[1]">{stat.num}</span>
-                <span className="font-dmsans text-[0.8rem] text-[#8a8a8a] mt-[0.25rem]">{stat.label}</span>
+                <span className="font-dmsans text-[0.8rem] text-[#6b6b6b] mt-[0.25rem]">{stat.label}</span>
               </div>
             ))}
           </div>
@@ -91,7 +91,7 @@ const Hero = () => {
                 🌿 Fresh Today
               </span>
               
-              <h3 className="font-playfair text-[1.5rem] font-bold text-white mb-1">Seasonal Harvest</h3>
+              <h2 className="font-playfair text-[1.5rem] font-bold text-white mb-1">Seasonal Harvest</h2>
               <p className="font-dmsans text-[0.85rem] text-white/60 mb-[1.5rem]">Direct from farmers near you</p>
 
               <div className="grid grid-cols-3 gap-[0.8rem] mb-[1.5rem]">

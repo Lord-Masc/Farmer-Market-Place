@@ -21,6 +21,7 @@ const EVENT_TYPES = [
   'shipment_booked', 'shipment_status', 'shipment_delivered',
   'dispute_filed', 'dispute_status', 'dispute_resolved',
   'verification_submitted', 'verification_approved', 'verification_rejected',
+  'price_alert',
 ];
 
 const CHANNELS = ['in_app', 'email', 'sms'];
@@ -145,6 +146,17 @@ const TEMPLATES = {
   verification_rejected: ['Verification aswikar ho gayi', 'Verification rejected',
     (p) => `Aapki verification aswikar ho gayi hai.${noteFragment(p, 'hi')}`,
     (p) => `Your verification was rejected.${noteFragment(p, 'en')}`],
+  // FairPrice alert (Stage 3 → Stage 9, wired in jobs/mandiSync.js).
+  // Payload: { commodity, change_pct (signed), latest_price,
+  // reference_price, date }. With no payload fields the body carries
+  // no numbers at all (the template test pins that for every type).
+  price_alert: ['Keemat alert', 'Price alert',
+    (p) => (p.commodity == null || p.latest_price == null || p.change_pct == null
+      ? 'Aapke ek keemat alert ki seema paar ho gayi hai.'
+      : `${p.commodity} ka bhaav ${Math.abs(p.change_pct)}% ${p.change_pct >= 0 ? 'badha' : 'gira'} — ab ₹${p.latest_price} hai.`),
+    (p) => (p.commodity == null || p.latest_price == null || p.change_pct == null
+      ? 'One of your price alerts crossed its threshold.'
+      : `Price of ${p.commodity} moved ${Math.abs(p.change_pct)}% ${p.change_pct >= 0 ? 'up' : 'down'} — now ₹${p.latest_price}.`)],
 };
 
 function buildTemplate(type, language, payload = {}) {
