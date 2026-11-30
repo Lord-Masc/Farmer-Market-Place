@@ -38,12 +38,16 @@
 // startWorker(intervalMs) runs processPending on a timer with an
 // overlap guard; server.js schedules the same work via node-cron.
 const supabaseAdmin = require('../utils/supabaseAdmin');
-const emailAdapter = require('../services/delivery/emailAdapter');
-const smsAdapter = require('../services/delivery/smsAdapter');
+const { getEmailAdapter } = require('../services/delivery/emailAdapter');
+const { getSmsAdapter } = require('../services/delivery/smsAdapter');
 const { MAX_DELIVERY_ATTEMPTS } = require('../services/notificationService');
 
 function getDefaultAdapters() {
-  return { email: emailAdapter, sms: smsAdapter };
+  // Resolved per run (not at require time): the getters return the
+  // real Brevo/httpSMS adapter once its env credentials exist, and the
+  // fail-closed stub otherwise — so a redeploy with keys set starts
+  // delivering with no code change.
+  return { email: getEmailAdapter(), sms: getSmsAdapter() };
 }
 
 // 'HH:MM' (or 'HH:MM:SS' as Postgres time returns) -> minutes past midnight.
