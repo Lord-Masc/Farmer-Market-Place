@@ -156,99 +156,119 @@ describe('groq adapter', () => {
   });
 });
 
-describe('brevo email adapter', () => {
-  beforeEach(() => { clearProviderEnv(); jest.resetModules(); });
-  afterEach(() => { clearProviderEnv(); });
+// Brevo + httpSMS share one delivery-adapter shape (env-gated getter,
+// send() returning { ok } codes, fetch POST of a JSON body), so the same
+// four tests run against both from one case table instead of two
+// copy-pasted describes. The hand-checked literals (URLs, headers,
+// codes, bodies) live in the table, not in the tests.
+const DELIVERY_ADAPTER_CASES = [
+  {
+    label: 'brevo email adapter',
+    modulePath: '../services/delivery/emailAdapter',
+    getterName: 'getEmailAdapter',
+    creds: { apiKey: 'xkeysib_test', senderEmail: 'noreply@example.test' },
+    badCreds: { apiKey: 'xkeysib_bad', senderEmail: 'noreply@example.test' },
+    url: 'https://api.brevo.com/v3/smtp/email',
+    headerName: 'api-key',
+    headerValue: 'xkeysib_test',
+    okStatus: 201,
+    code401: 'BREVO_HTTP_401',
+    errorCode: 'BREVO_ERROR',
+    to: 'buyer@example.test',
+    sendArgs: { notification: { id: 'n1', title: 'Naya order', body: 'Order ban gaya.' }, to: 'buyer@example.test' },
+    assertBody: (body) => {
+      expect(body.sender.email).toBe('noreply@example.test');
+      expect(body.to).toEqual([{ email: 'buyer@example.test' }]);
+      expect(body.subject).toBe('Naya order');
+      expect(body.textContent).toBe('Order ban gaya.');
+    },
+  },
+  {
+    label: 'httpsms sms adapter',
+    modulePath: '../services/delivery/smsAdapter',
+    getterName: 'getSmsAdapter',
+    creds: { apiKey: 'hs_test', from: '+919999999999' },
+    badCreds: { apiKey: 'hs_bad', from: '+919999999999' },
+    url: 'https://api.httpsms.com/v1/messages/send',
+    headerName: 'x-api-key',
+    headerValue: 'hs_test',
+    okStatus: 202,
+    code401: 'HTTPSMS_HTTP_401',
+    errorCode: 'HTTPSMS_ERROR',
+    to: '+918888888888',
+    sendArgs: { notification: { id: 'n1', title: 'Naya order', body: 'Order ban gaya.' }, to: '+918888888888' },
+    assertBody: (body) => {
+      expect(body).toEqual({
+        from: '+919999999999',
+        to: '+918888888888',
+        content: 'Naya order: Order ban gaya.',
+      });
+    },
+  },
+];
 
-  test('no credentials: stub, never claims a send', async () => {
-    const { getEmailAdapter } = require('../services/delivery/emailAdapter');
-    const adapter = getEmailAdapter();
-    expect(adapter.isConfigured()).toBe(false);
-    await expect(adapter.send({ notification: { id: 'n1', title: 'T', body: 'B' }, to: 'a@example.test' }))
-      .resolves.toEqual({ ok: false, code: 'PROVIDER_NOT_CONFIGURED' });
-  });
+for (const c of DELIVERY_ADAPTER_CASES) {
+  describe(c.label, () => {
+    beforeEach(() => { clearProviderEnv(); jest.resetModules(); });
+    afterEach(() => { clearProviderEnv(); });
 
-  test('with credentials: posts to brevo and returns ok on 201', async () => {
-    const fetchImpl = mockFetch({ status: 201, body: { messageId: 'm1' } });
-    const { getEmailAdapter } = require('../services/delivery/emailAdapter');
-    const adapter = getEmailAdapter({
-      apiKey: 'xkeysib_test', senderEmail: 'noreply@example.test', fetchImpl,
+    test('no credentials: stub, never claims a send', async () => {
+      const adapter = require(c.modulePath)[c.getterName]();
+      expect(adapter.isConfigured()).toBe(false);
+      await expect(adapter.send({ notification: { title: 'T', body: 'B' }, to: c.to }))
+        .resolves.toEqual({ ok: false, code: 'PROVIDER_NOT_CONFIGURED' });
     });
-    expect(adapter.isConfigured()).toBe(true);
-    await expect(adapter.send({
-      notification: { id: 'n1', title: 'Naya order', body: 'Order ban gaya.' },
-      to: 'buyer@example.test',
-    })).resolves.toEqual({ ok: true });
-    const [url, opts] = fetchImpl.mock.calls[0];
-    expect(url).toBe('https://api.brevo.com/v3/smtp/email');
-    expect(opts.headers['api-key']).toBe('xkeysib_test');
-    const body = JSON.parse(opts.body);
-    expect(body.sender.email).toBe('noreply@example.test');
-    expect(body.to).toEqual([{ email: 'buyer@example.test' }]);
-    expect(body.subject).toBe('Naya order');
-    expect(body.textContent).toBe('Order ban gaya.');
-  });
 
-  test('with credentials: brevo 401 -> BREVO_HTTP_401, never ok', async () => {
-    const fetchImpl = mockFetch({ status: 401, body: {} });
-    const { getEmailAdapter } = require('../services/delivery/emailAdapter');
-    const adapter = getEmailAdapter({
-      apiKey: 'xkeysib_bad', senderEmail: 'noreply@example.test', fetchImpl,
+    test('with credentials: posts to the provider and returns ok on 2xx', async () => {
+      const fetchImpl = mockFetch({ status: c.okStatus, body: { messageId: 'm1' } });
+      const adapter = require(c.modulePath)[c.getterName]({ ...c.creds, fetchImpl });
+      expect(adapter.isConfigured()).toBe(true);
+      await expect(adapter.send(c.sendArgs)).resolves.toEqual({ ok: true });
+      const [url, opts] = fetchImpl.mock.calls[0];
+      expect(url).toBe(c.url);
+      expect(opts.headers[c.headerName]).toBe(c.headerValue);
+      c.assertBody(JSON.parse(opts.body));
     });
-    await expect(adapter.send({ notification: { title: 'T', body: 'B' }, to: 'a@example.test' }))
-      .resolves.toEqual({ ok: false, code: 'BREVO_HTTP_401' });
-  });
 
-  test('with credentials: network failure -> BREVO_ERROR, never throws', async () => {
-    const fetchImpl = jest.fn().mockRejectedValue(new Error('socket hang up'));
-    const { getEmailAdapter } = require('../services/delivery/emailAdapter');
-    const adapter = getEmailAdapter({
-      apiKey: 'xkeysib_test', senderEmail: 'noreply@example.test', fetchImpl,
+    test('with credentials: provider 401 -> HTTP_401 code, never ok', async () => {
+      const fetchImpl = mockFetch({ status: 401, body: {} });
+      const adapter = require(c.modulePath)[c.getterName]({ ...c.badCreds, fetchImpl });
+      await expect(adapter.send({ notification: { title: 'T', body: 'B' }, to: c.to }))
+        .resolves.toEqual({ ok: false, code: c.code401 });
     });
-    await expect(adapter.send({ notification: { title: 'T', body: 'B' }, to: 'a@example.test' }))
-      .resolves.toEqual({ ok: false, code: 'BREVO_ERROR' });
-  });
-});
 
-describe('httpsms sms adapter', () => {
-  beforeEach(() => { clearProviderEnv(); jest.resetModules(); });
-  afterEach(() => { clearProviderEnv(); });
-
-  test('no credentials: stub, never claims a send', async () => {
-    const { getSmsAdapter } = require('../services/delivery/smsAdapter');
-    const adapter = getSmsAdapter();
-    expect(adapter.isConfigured()).toBe(false);
-    await expect(adapter.send({ notification: { id: 'n1', title: 'T', body: 'B' }, to: '9999999999' }))
-      .resolves.toEqual({ ok: false, code: 'PROVIDER_NOT_CONFIGURED' });
-  });
-
-  test('with credentials: posts to httpsms and returns ok on 202', async () => {
-    const fetchImpl = mockFetch({ status: 202, body: { data: { id: 'msg1' } } });
-    const { getSmsAdapter } = require('../services/delivery/smsAdapter');
-    const adapter = getSmsAdapter({ apiKey: 'hs_test', from: '+919999999999', fetchImpl });
-    expect(adapter.isConfigured()).toBe(true);
-    await expect(adapter.send({
-      notification: { id: 'n1', title: 'Naya order', body: 'Order ban gaya.' },
-      to: '+918888888888',
-    })).resolves.toEqual({ ok: true });
-    const [url, opts] = fetchImpl.mock.calls[0];
-    expect(url).toBe('https://api.httpsms.com/v1/messages/send');
-    expect(opts.headers['x-api-key']).toBe('hs_test');
-    expect(JSON.parse(opts.body)).toEqual({
-      from: '+919999999999',
-      to: '+918888888888',
-      content: 'Naya order: Order ban gaya.',
+    test('with credentials: network failure -> error code, never throws', async () => {
+      const fetchImpl = jest.fn().mockRejectedValue(new Error('socket hang up'));
+      const adapter = require(c.modulePath)[c.getterName]({ ...c.creds, fetchImpl });
+      await expect(adapter.send({ notification: { title: 'T', body: 'B' }, to: c.to }))
+        .resolves.toEqual({ ok: false, code: c.errorCode });
     });
   });
+}
 
-  test('with credentials: httpsms 401 -> HTTPSMS_HTTP_401, never ok', async () => {
-    const fetchImpl = mockFetch({ status: 401, body: {} });
-    const { getSmsAdapter } = require('../services/delivery/smsAdapter');
-    const adapter = getSmsAdapter({ apiKey: 'hs_bad', from: '+919999999999', fetchImpl });
-    await expect(adapter.send({ notification: { title: 'T', body: 'B' }, to: '+918888888888' }))
-      .resolves.toEqual({ ok: false, code: 'HTTPSMS_HTTP_401' });
-  });
-});
+// One pending email row through the worker with a mocked fetch.
+// Both worker tests share this arrange; each keeps its own assertions.
+async function runWorkerOnce(fetchMock) {
+  const realFetch = global.fetch;
+  global.fetch = fetchMock;
+  try {
+    const { processPending } = require('../jobs/notificationWorker');
+    const row = {
+      id: 'row1', user_id: 'user1', type: 'order_created',
+      title: 'Naya order', body: 'Order ban gaya.', payload: {},
+      channel: 'email', delivery_status: 'pending', attempts: 0,
+      next_attempt_at: null, created_at: '2026-11-30T00:00:00.000Z',
+    };
+    const { client, updates } = makeMockSupabase({
+      row,
+      profile: { email_address: 'buyer@example.test', phone_number: '9999999999' },
+    });
+    const counts = await processPending(client, undefined, { now: '2026-11-30T10:00:00.000Z' });
+    return { counts, updates };
+  } finally {
+    global.fetch = realFetch;
+  }
+}
 
 describe('notification worker resolves real adapters from env', () => {
   beforeEach(() => { clearProviderEnv(); jest.resetModules(); });
@@ -258,55 +278,21 @@ describe('notification worker resolves real adapters from env', () => {
     process.env.BREVO_API_KEY = 'xkeysib_test';
     process.env.BREVO_SENDER_EMAIL = 'noreply@example.test';
     const fetchMock = mockFetch({ status: 201, body: { messageId: 'm1' } });
-    const realFetch = global.fetch;
-    global.fetch = fetchMock;
-    try {
-      const { processPending } = require('../jobs/notificationWorker');
-      const row = {
-        id: 'row1', user_id: 'user1', type: 'order_created',
-        title: 'Naya order', body: 'Order ban gaya.', payload: {},
-        channel: 'email', delivery_status: 'pending', attempts: 0,
-        next_attempt_at: null, created_at: '2026-11-30T00:00:00.000Z',
-      };
-      const { client, updates } = makeMockSupabase({
-        row,
-        profile: { email_address: 'buyer@example.test', phone_number: '9999999999' },
-      });
-      const counts = await processPending(client, undefined, { now: '2026-11-30T10:00:00.000Z' });
-      expect(counts.sent).toBe(1);
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-      expect(fetchMock.mock.calls[0][0]).toBe('https://api.brevo.com/v3/smtp/email');
-      expect(updates).toHaveLength(1);
-      expect(updates[0].delivery_status).toBe('sent');
-    } finally {
-      global.fetch = realFetch;
-    }
+    const { counts, updates } = await runWorkerOnce(fetchMock);
+    expect(counts.sent).toBe(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe('https://api.brevo.com/v3/smtp/email');
+    expect(updates).toHaveLength(1);
+    expect(updates[0].delivery_status).toBe('sent');
   });
 
   test('no BREVO env: pending email row is retried, never marked sent, fetch never called', async () => {
     const fetchMock = mockFetch({ status: 201, body: {} });
-    const realFetch = global.fetch;
-    global.fetch = fetchMock;
-    try {
-      const { processPending } = require('../jobs/notificationWorker');
-      const row = {
-        id: 'row1', user_id: 'user1', type: 'order_created',
-        title: 'Naya order', body: 'Order ban gaya.', payload: {},
-        channel: 'email', delivery_status: 'pending', attempts: 0,
-        next_attempt_at: null, created_at: '2026-11-30T00:00:00.000Z',
-      };
-      const { client, updates } = makeMockSupabase({
-        row,
-        profile: { email_address: 'buyer@example.test', phone_number: '9999999999' },
-      });
-      const counts = await processPending(client, undefined, { now: '2026-11-30T10:00:00.000Z' });
-      expect(counts.sent).toBe(0);
-      expect(fetchMock).not.toHaveBeenCalled();
-      expect(updates).toHaveLength(1);
-      expect(updates[0].delivery_status).toBeUndefined();
-      expect(updates[0].next_attempt_at).toBe('2026-11-30T10:02:00.000Z');
-    } finally {
-      global.fetch = realFetch;
-    }
+    const { counts, updates } = await runWorkerOnce(fetchMock);
+    expect(counts.sent).toBe(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(updates).toHaveLength(1);
+    expect(updates[0].delivery_status).toBeUndefined();
+    expect(updates[0].next_attempt_at).toBe('2026-11-30T10:02:00.000Z');
   });
 });
