@@ -25,6 +25,7 @@
 // non-zero. The key NEVER appears in any file, test, or log.
 const supabaseAdmin = require('../utils/supabaseAdmin');
 const { normaliseRow, evaluateAlerts } = require('../services/fairPriceService');
+const notificationService = require('../services/notificationService');
 
 const OGD_RESOURCE_ID = '9ef84268-d588-465a-a308-a864a43d0070';
 const OGD_BASE_URL = `https://api.data.gov.in/resource/${OGD_RESOURCE_ID}`;
@@ -195,6 +196,9 @@ async function runMandiSync(deps = {}) {
     batchSize = INSERT_BATCH,
     sleepImpl,
     evaluateAlertsImpl = evaluateAlerts,
+    // Injectable for tests; the real emit is best-effort (never
+    // throws), so a notification failure must not fail the sync.
+    notifyImpl = notificationService.emit,
   } = deps;
   const startedAt = new Date().toISOString();
   const apiKey = process.env[API_KEY_ENV];
@@ -233,6 +237,36 @@ async function runMandiSync(deps = {}) {
     if (summary.alerts.fired.length > 0) {
       console.log(`Mandi sync: ${summary.alerts.fired.length} price alert(s) fired.`);
     }
+    // Stage 9 delivery: one notification per fired alert. The eventId
+    // carries the alert id + the price date, so the dedupe_key
+    // (eventId:userId:channel, UNIQUE) makes a re-run of the same sync
+    // a no-op — and evaluateAlerts itself stamps last_triggered_date,
+    // so the same alert never re-fires on the same data date at all.
+    // A notify failure is recorded, never fatal: the prices are stored
+    // and the stamp is the fire record.
+    let notified = 0;
+    for (const f of summary.alerts.fired) {
+      try {
+        const created = await notifyImpl({
+          eventId: `price-alert:${f.alertId}:${f.date}`,
+          type: 'price_alert',
+          userIds: [f.userId],
+          payload: {
+            alert_id: f.alertId,
+            commodity: f.commodity,
+            change_pct: f.change_pct,
+            latest_price: f.latest_price,
+            reference_price: f.reference_price,
+            date: f.date,
+          },
+        });
+        notified += (created || []).length;
+      } catch (err) {
+        summary.errors.push({ state: '(notify)', error: err.message });
+        console.error(`Mandi sync: price-alert notify failed for ${f.alertId}: ${err.message}`);
+      }
+    }
+    summary.notifications = { emitted: notified };
   } catch (err) {
     summary.errors.push({ state: '(alerts)', error: err.message });
     console.error(`Mandi sync: alert evaluation failed: ${err.message} — prices are stored, alerts will retry next run.`);
