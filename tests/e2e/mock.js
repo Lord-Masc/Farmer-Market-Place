@@ -2,9 +2,11 @@
 //
 // SCOPE (read this before trusting a green run): these specs verify the
 // FRONTEND UI FLOW end-to-end (signup -> list -> order -> pay -> ship ->
-// deliver -> release; dispute -> resolve; group buy -> settle). They do
-// NOT verify live integration. Every network call the app makes is
-// intercepted in the browser and answered by the in-memory store below:
+// deliver -> release; dispute -> resolve; group buy -> settle; farmer
+// verify -> list -> order -> pay -> book shipment -> OTP delivery ->
+// release in verified-order.spec.js). They do NOT verify live
+// integration. Every network call the app makes is intercepted in the
+// browser and answered by the in-memory store below:
 //   * Supabase Auth (/auth/v1/*) and PostgREST (/rest/v1/*) on the dummy
 //     host https://mock.supabase.co (set via VITE_SUPABASE_URL in
 //     playwright.config.js — no real project, no real key).
@@ -14,13 +16,21 @@
 //     the handler fires immediately with fake ids; no gateway is loaded.
 //   * Google Maps / Google Fonts requests are aborted (the app degrades
 //     without them: geocoding is skipped when no key/window.google).
-// The backend Jest suite (457 tests) is the contract check for the real
-// API; the live smoke test (Rishabh) is the integration check. Nothing
-// here touches production Supabase, Razorpay, or any live endpoint.
+// The backend Jest suite is the contract check for the real API; the
+// live smoke test (Rishabh, docs/live-test-runbook.md) is the
+// integration check. Nothing here touches production Supabase,
+// Razorpay, or any live endpoint.
 import { test as base } from '@playwright/test';
 
 export const MOCK_SUPABASE_URL = 'https://mock.supabase.co';
 export const MOCK_API_URL = 'http://127.0.0.1:5001';
+
+// Fixed OTP every mocked shipment carries (verified-order.spec.js
+// asserts this exact literal on the buyer track page and types it into
+// the delivery-proof form). The real backend derives a per-shipment OTP
+// from salt+id; the mock keeps one literal so the spec never derives
+// an expected value from the code under test.
+export const MOCK_SHIPMENT_OTP = '482516';
 
 // Minimal 1x1 PNG for the two photo uploads the listing form requires.
 export const PNG_1X1 = globalThis.Buffer.from(
@@ -61,6 +71,10 @@ export function createStore() {
     payments: [], // { id, order_id, status }
     disputes: [], // { id, order_id, buyer_id, farmer_id, category, status, ... }
     disputeMessages: [], // { id, dispute_id, author_id, author_role, body, created_at }
+    verifications: [], // { id, farmer_id, status: 'pending'|'approved'|'rejected', document_path, created_at }
+    transporters: [], // { id, user_id, vehicle_type, vehicle_number, service_areas, flat_rate_paise, verification_status }
+    shipments: [], // { id, order_id, transporter_id, status, price_paise, delivery_window_start/end, otp, created_at }
+    shipmentEvents: [], // { id, shipment_id, status, actor_id, created_at }
     groupBuys: [], // { id, owner_id, crop, threshold_quantity, unit, deadline, status, total_quantity, ... }
     groupParticipants: [], // { id, group_buy_id, user_id, contribution_quantity, share }
     settlements: [], // { id, group_buy_id, participant_id, amount_paise, status }
@@ -340,9 +354,23 @@ export async function installMocks(page, store) {
       return json(404, { error: `mock: unhandled escrow route ${path}` });
     }
 
-    // Image upload (POST /api/uploads/image?kind=...).
+    // Image upload (POST /api/uploads/image?kind=...). Real contract
+    // (uploadRoutes): kind=verification/proof returns 201 { path } only —
+    // the path starts with verification-docs/ or delivery-proofs/ — while
+    // product/profile return { publicUrl, path }. The mock used to return
+    // { publicUrl } for every kind, so the verification submit and the
+    // delivery-proof upload both sent an undefined path; this is fixed
+    // here because verified-order.spec.js exercises both flows.
     if (path === '/uploads/image') {
-      return json(200, { publicUrl: 'https://mock.supabase.co/storage/v1/object/public/product-images/mock.jpg' });
+      const kind = url.searchParams.get('kind') || 'product';
+      const dir = kind === 'verification' ? 'verification-docs'
+        : kind === 'proof' ? 'delivery-proofs'
+        : 'product-images';
+      const uploadPath = `${dir}/mock-${Date.now().toString(36)}.png`;
+      if (kind === 'verification' || kind === 'proof') {
+        return json(201, { path: uploadPath });
+      }
+      return json(201, { publicUrl: `https://mock.supabase.co/storage/v1/object/public/product-images/mock.jpg`, path: uploadPath });
     }
 
     // Farmer's own crop passports (dashboard loads them on mount).
@@ -355,10 +383,177 @@ export async function installMocks(page, store) {
       return json(200, { notifications: [], unread_count: 0 });
     }
 
-    // Transporters list for the ship modal — empty in the mock; the
-    // self-delivery path ("Ship Without Transporter") is what the spec uses.
-    if (path === '/transporters' && req.method() === 'GET') {
-      return json(200, { transporters: [] });
+    // Transporters list for the ship modal — verified rows only (real
+    // contract: listTransporters never shows unverified transporters).
+    // Seeded by seedTransporter(); empty until then, which is what the
+    // self-delivery path ("Ship Without Transporter") uses.
+    if ((path === '/transporters' || path === '/transporters/') && req.method() === 'GET') {
+      const verified = store.transporters.filter((t) => t.verification_status === 'verified');
+      return json(200, { transporters: verified });
+    }
+
+    // The caller's own transporter row (ShipmentTracking's
+    // own-shipment check). Real contract: the row itself, 404 when the
+    // caller has no transporter row.
+    if (path === '/transporters/mine' && req.method() === 'GET') {
+      const mine = store.transporters.find((t) => t.user_id === callerId);
+      if (!mine) return json(404, { error: 'No transporter found', code: 'TRANSPORTER_NOT_FOUND' });
+      return json(200, mine);
+    }
+
+    // Farmer verification (Stage 1): submit a document, admin queue.
+    if (path === '/verification/submit' && req.method() === 'POST') {
+      const b = body();
+      if (!b.document_path) return json(422, { error: 'document_path is required.', code: 'VALIDATION_ERROR' });
+      const profile = store.profiles.find((p) => p.id === callerId);
+      const row = {
+        id: nextId('verification'), farmer_id: callerId, status: 'pending',
+        document_path: b.document_path, created_at: new Date().toISOString(),
+        farmer: profile ? { first_name: profile.first_name, last_name: profile.last_name } : null,
+      };
+      store.verifications.push(row);
+      // Real contract (verificationService.submitVerification): filing
+      // flips profiles.verification_status to 'pending'.
+      if (profile) profile.verification_status = 'pending';
+      return json(201, row);
+    }
+
+    // Admin verification queue + roles (VerificationQueue.jsx loads both
+    // on mount; the roles table is served from the mock profiles).
+    if (path === '/admin/verifications' && req.method() === 'GET') {
+      const status = url.searchParams.get('status');
+      const rows = status ? store.verifications.filter((v) => v.status === status) : store.verifications;
+      return json(200, { data: rows, pagination: { total: rows.length } });
+    }
+    const adminVerificationMatch = path.match(/^\/admin\/verifications\/([^/]+)(\/.*)?$/);
+    if (adminVerificationMatch) {
+      const row = store.verifications.find((v) => v.id === adminVerificationMatch[1]);
+      if (!row) return json(404, { error: 'Verification not found', code: 'VERIFICATION_NOT_FOUND' });
+      const sub = adminVerificationMatch[2] || '';
+      if (sub === '/document' && req.method() === 'GET') {
+        return json(200, { signedUrl: `https://mock.supabase.co/storage/v1/object/sign/verification-docs/mock.jpg?token=mock` });
+      }
+      if (sub === '/approve' && req.method() === 'POST') {
+        if (row.status !== 'pending') return json(409, { error: 'Only a pending verification can be approved.', code: 'VERIFICATION_NOT_PENDING' });
+        row.status = 'approved';
+        const profile = store.profiles.find((p) => p.id === row.farmer_id);
+        if (profile) profile.verification_status = 'verified';
+        return json(200, row);
+      }
+      if (sub === '/reject' && req.method() === 'POST') {
+        if (row.status !== 'pending') return json(409, { error: 'Only a pending verification can be rejected.', code: 'VERIFICATION_NOT_PENDING' });
+        row.status = 'rejected';
+        const profile = store.profiles.find((p) => p.id === row.farmer_id);
+        if (profile) profile.verification_status = 'rejected';
+        return json(200, row);
+      }
+      return json(404, { error: `mock: unhandled admin verification route ${path}` });
+    }
+    if (path === '/admin/roles' && req.method() === 'GET') {
+      const data = store.profiles.map((p) => ({ ...p, email_address: p.email }));
+      return json(200, { data, pagination: { total: data.length } });
+    }
+
+    // Shipments (Stage 6): quote, book, track, OTP delivery. Mock OTP
+    // is a fixed literal — the real backend derives a per-shipment OTP
+    // from salt+id and only ever shows it to the buyer via /track.
+    if (path === '/shipments/quote' && req.method() === 'POST') {
+      const b = body();
+      const order = store.orders.find((o) => o.id === b.order_id);
+      if (!order) return json(404, { error: 'Order not found', code: 'ORDER_NOT_FOUND' });
+      const transporter = store.transporters.find((t) => t.id === b.transporter_id);
+      if (!transporter) return json(404, { error: 'Transporter not found', code: 'TRANSPORTER_NOT_FOUND' });
+      if (transporter.verification_status !== 'verified') return json(422, { error: 'Only a verified transporter can be quoted.', code: 'TRANSPORTER_NOT_VERIFIED' });
+      // Flat rate wins when set (real contract: computeQuote); per-km
+      // needs coordinates the mock profiles never carry, so it 422s.
+      if (transporter.flat_rate_paise !== null && transporter.flat_rate_paise !== undefined) {
+        return json(200, { price_paise: transporter.flat_rate_paise, distance_km: null, currency: 'INR' });
+      }
+      return json(422, { error: 'This transporter has no rate set.', code: 'NO_RATE' });
+    }
+    if ((path === '/shipments' || path === '/shipments/') && req.method() === 'POST') {
+      const b = body();
+      const order = store.orders.find((o) => o.id === b.order_id);
+      if (!order) return json(404, { error: 'Order not found', code: 'ORDER_NOT_FOUND' });
+      if (store.shipments.some((s) => s.order_id === order.id)) {
+        return json(409, { error: 'This order already has a shipment.', code: 'SHIPMENT_ALREADY_EXISTS' });
+      }
+      if (order.status !== 'PAID') return json(409, { error: 'Only a paid order can be shipped.', code: 'ORDER_NOT_SHIPPABLE' });
+      let transporter = null;
+      if (b.transporter_id !== null && b.transporter_id !== undefined) {
+        transporter = store.transporters.find((t) => t.id === b.transporter_id);
+        if (!transporter) return json(404, { error: 'Transporter not found', code: 'TRANSPORTER_NOT_FOUND' });
+        if (transporter.verification_status !== 'verified') return json(422, { error: 'Only a verified transporter can be booked.', code: 'TRANSPORTER_NOT_VERIFIED' });
+        if (transporter.flat_rate_paise !== b.price_paise) {
+          return json(422, { error: 'price_paise does not match the current quote.', code: 'PRICE_MISMATCH' });
+        }
+      }
+      if (!Number.isInteger(b.price_paise) || b.price_paise < 0) {
+        return json(422, { error: 'price_paise must be a non-negative integer.', code: 'VALIDATION_ERROR' });
+      }
+      const shipment = {
+        id: nextId('shipment'), order_id: order.id,
+        transporter_id: transporter ? transporter.id : null,
+        status: 'booked', price_paise: b.price_paise,
+        delivery_window_start: b.delivery_window_start,
+        delivery_window_end: b.delivery_window_end,
+        otp: MOCK_SHIPMENT_OTP, created_at: new Date().toISOString(),
+      };
+      store.shipments.push(shipment);
+      store.shipmentEvents.push({ id: nextId('event'), shipment_id: shipment.id, status: 'booked', actor_id: callerId, created_at: new Date().toISOString() });
+      // Booking ships through the existing escrow path (PAID -> SHIPPED).
+      order.status = 'SHIPPED';
+      const { otp: _otp, ...publicShipment } = shipment;
+      return json(201, publicShipment);
+    }
+    const shipmentMatch = path.match(/^\/shipments\/([^/]+)(\/.*)?$/);
+    if (shipmentMatch) {
+      const shipment = store.shipments.find((s) => s.id === shipmentMatch[1]);
+      if (!shipment) return json(404, { error: 'Shipment not found or not accessible.', code: 'SHIPMENT_NOT_ACCESSIBLE' });
+      const sub = shipmentMatch[2] || '';
+      const order = store.orders.find((o) => o.id === shipment.order_id);
+      if (sub === '/track' && req.method() === 'GET') {
+        const isBuyer = order && order.buyer_id === callerId;
+        const isFarmer = order && order.farmer_id === callerId;
+        const transporter = store.transporters.find((t) => t.id === shipment.transporter_id);
+        const isTransporter = transporter && transporter.user_id === callerId;
+        const isAdmin = caller?.role === 'admin';
+        if (!isBuyer && !isFarmer && !isTransporter && !isAdmin) {
+          return json(404, { error: 'Shipment not found or not accessible.', code: 'SHIPMENT_NOT_ACCESSIBLE' });
+        }
+        const { otp: _otp, ...publicShipment } = shipment;
+        const out = {
+          shipment: publicShipment,
+          events: store.shipmentEvents.filter((e) => e.shipment_id === shipment.id),
+          gps_trail: [],
+          proof_photos: [],
+        };
+        // Only the buyer ever sees the OTP (real contract: trackShipment).
+        if (isBuyer) out.otp = shipment.otp;
+        return json(200, out);
+      }
+      if (sub === '/verify-otp' && req.method() === 'POST') {
+        const b = body();
+        const transporter = store.transporters.find((t) => t.id === shipment.transporter_id);
+        const isTransporter = transporter && transporter.user_id === callerId;
+        const isSelfDeliverer = shipment.transporter_id === null && order && order.farmer_id === callerId;
+        if (!isTransporter && !isSelfDeliverer) return json(403, { error: 'You do not have permission to perform this action.', code: 'FORBIDDEN' });
+        if (shipment.status === 'delivered') return json(409, { error: 'This shipment is already delivered.', code: 'SHIPMENT_ALREADY_DELIVERED' });
+        if (typeof b.proof_photo_path !== 'string' || !b.proof_photo_path.startsWith('delivery-proofs/')) {
+          return json(422, { error: 'A delivery proof photo is required.', code: 'PROOF_REQUIRED' });
+        }
+        if (b.otp !== shipment.otp) return json(401, { error: 'The OTP is incorrect.', code: 'INVALID_OTP' });
+        // Payment releases through the escrow path: order COMPLETED,
+        // held payment RELEASED (real contract: verifyOtp).
+        if (order) order.status = 'COMPLETED';
+        const payment = store.payments.find((p) => p.order_id === shipment.order_id);
+        if (payment) payment.status = 'RELEASED';
+        shipment.status = 'delivered';
+        store.shipmentEvents.push({ id: nextId('event'), shipment_id: shipment.id, status: 'delivered', actor_id: callerId, created_at: new Date().toISOString() });
+        const { otp: _otp, ...publicShipment } = shipment;
+        return json(200, publicShipment);
+      }
+      return json(404, { error: `mock: unhandled shipment route ${path}` });
     }
 
     // Disputes.
@@ -569,6 +764,24 @@ export function seedAdmin(store, email = 'admin@mock.local') {
   store.users.set(email, user);
   store.profiles.push({ ...user, created_at: new Date().toISOString() });
   return user;
+}
+
+// Seed a verified transporter owned by the given user (flat ₹500
+// rate, no per-km pricing — the mock profiles carry no coordinates, so
+// a per-km quote would 422). The farmer-as-transporter shape is what
+// verified-order.spec.js uses: the same user books the shipment and
+// then confirms the OTP delivery on the track page, which is exactly
+// who the real verify-otp endpoint accepts (the shipment's transporter).
+export function seedTransporter(store, userId) {
+  const transporter = {
+    id: nextId('transporter'), user_id: userId,
+    vehicle_type: 'Truck', vehicle_number: 'UP84T1234',
+    service_areas: ['Mathura'], flat_rate_paise: 50000,
+    rate_paise_per_km: null, verification_status: 'verified',
+    created_at: new Date().toISOString(),
+  };
+  store.transporters.push(transporter);
+  return transporter;
 }
 
 // Seed a signed-in session for an already-stored user by writing the
