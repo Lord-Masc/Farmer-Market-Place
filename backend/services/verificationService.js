@@ -282,8 +282,53 @@ async function changeRole(adminId, userId, role) {
   return { id: row.id, role: row.role, verification_status: row.verification_status };
 }
 
+// Farmer deletes their own verification document(s). Storage objects go
+// first: if removal fails, rows stay so the farmer can retry. Deleting
+// the document withdraws the verification — profile (and transporter row,
+// when present) return to 'unverified', because a verified status with no
+// evidence behind it would be a false claim. The audit log keeps the
+// decision history after the submission rows are gone.
+async function deleteOwnVerificationDocument(farmerId) {
+  const { data: rows, error } = await supabaseAdmin
+    .from('verification_submissions')
+    .select('*')
+    .eq('farmer_id', farmerId);
+  if (error) throw error;
+  const own = (rows || []).filter((r) => typeof r.document_path === 'string'
+    && r.document_path.startsWith(`${DOCUMENT_BUCKET}/${farmerId}-`));
+  if (own.length === 0) {
+    throw new AppError(404, 'VERIFICATION_NOT_FOUND', 'No verification document found.');
+  }
+  const { error: removeError } = await supabaseAdmin.storage
+    .from(DOCUMENT_BUCKET)
+    .remove(own.map((r) => r.document_path));
+  if (removeError) {
+    throw new AppError(500, 'DOCUMENT_DELETE_FAILED', 'Could not delete your document. Please try again.');
+  }
+  const { error: deleteError } = await supabaseAdmin
+    .from('verification_submissions')
+    .delete()
+    .in('id', own.map((r) => r.id));
+  if (deleteError) throw deleteError;
+  const { error: profileError } = await supabaseAdmin
+    .from('profiles')
+    .update({ verification_status: 'unverified', verified_at: null, verified_by: null })
+    .eq('id', farmerId);
+  if (profileError) throw profileError;
+  const { error: transporterError } = await supabaseAdmin
+    .from('transporters')
+    .update({ verification_status: 'unverified' })
+    .eq('user_id', farmerId);
+  if (transporterError) throw transporterError;
+  await logAudit(farmerId, 'verification.document_deleted', {
+    submission_ids: own.map((r) => r.id), farmer_id: farmerId,
+  });
+  return { deleted: own.length, verification_status: 'unverified' };
+}
+
 module.exports = {
   submitVerification,
+  deleteOwnVerificationDocument,
   listVerifications,
   approveVerification,
   rejectVerification,

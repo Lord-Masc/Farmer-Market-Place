@@ -51,6 +51,13 @@ function makeSupabaseMock(db) {
       for (const r of matched) Object.assign(r, q.fields);
       return { data: matched, error: null };
     }
+    if (q.op === 'delete') {
+      const kept = table.filter((r) => !matches(r, q.filters));
+      const removed = table.filter((r) => matches(r, q.filters));
+      table.length = 0;
+      table.push(...kept);
+      return { data: removed, error: null };
+    }
     if (q.op === 'insert') {
       const row = { id: `id_${Math.random().toString(36).slice(2)}`, ...q.row };
       table.push(row);
@@ -67,6 +74,7 @@ function makeSupabaseMock(db) {
       select(_cols, opts) { if (!q.op) q.op = 'select'; if (opts && opts.count === 'exact') q.countExact = true; return api; },
       update(fields) { q.op = 'update'; q.fields = fields; return api; },
       insert(row) { q.op = 'insert'; q.row = row; return api; },
+      delete() { q.op = 'delete'; return api; },
       eq(col, val) { q.filters.push({ type: 'eq', col, val }); return api; },
       in(col, val) { q.filters.push({ type: 'in', col, val }); return api; },
       limit(n) { q.limit = n; return api; },
@@ -92,6 +100,13 @@ function makeSupabaseMock(db) {
             data: { signedUrl: `https://example.test/signed/${bucket}/${path}?expires=${expiresIn}` },
             error: null,
           })),
+          remove: jest.fn(async (paths) => {
+            if (mockHolder.storageRemoveFails) {
+              return { data: null, error: { message: 'storage unavailable' } };
+            }
+            mockHolder.removedPaths = [...(mockHolder.removedPaths || []), ...paths];
+            return { data: paths.map((name) => ({ name })), error: null };
+          }),
         };
       },
     },
@@ -389,6 +404,66 @@ describe('verificationService listVerifications / listRoles / changeRole', () =>
   });
 });
 
+describe('verificationService.deleteOwnVerificationDocument', () => {
+  let service;
+  let db;
+
+  beforeEach(() => {
+    jest.resetModules();
+    db = seedDb();
+    mockHolder.supabase = makeSupabaseMock(db);
+    mockHolder.removedPaths = [];
+    mockHolder.storageRemoveFails = false;
+    service = require('../services/verificationService');
+  });
+
+  test('deletes the storage object + submission rows and withdraws verification', async () => {
+    const pending = await service.submitVerification('farmer1', 'verification-docs/farmer1-abc.jpg');
+    await service.approveVerification('admin1', pending.id);
+    expect(db.profiles.find((p) => p.id === 'farmer1').verification_status).toBe('verified');
+
+    const result = await service.deleteOwnVerificationDocument('farmer1');
+
+    expect(result).toEqual({ deleted: 1, verification_status: 'unverified' });
+    expect(mockHolder.removedPaths).toEqual(['verification-docs/farmer1-abc.jpg']);
+    expect(mockHolder.lastStorageBucket).toBe('verification-docs');
+    expect(db.verification_submissions).toHaveLength(0);
+    const profile = db.profiles.find((p) => p.id === 'farmer1');
+    expect(profile.verification_status).toBe('unverified');
+    expect(profile.verified_at).toBeNull();
+    expect(profile.verified_by).toBeNull();
+    expect(db.audit_log.some((r) => r.event === 'verification.document_deleted')).toBe(true);
+  });
+
+  test('another farmer\'s document is never touched', async () => {
+    await service.submitVerification('farmer1', 'verification-docs/farmer1-abc.jpg');
+    await service.submitVerification('farmer2', 'verification-docs/farmer2-xyz.jpg');
+
+    await service.deleteOwnVerificationDocument('farmer1');
+
+    expect(mockHolder.removedPaths).toEqual(['verification-docs/farmer1-abc.jpg']);
+    expect(db.verification_submissions).toHaveLength(1);
+    expect(db.verification_submissions[0].farmer_id).toBe('farmer2');
+    expect(db.profiles.find((p) => p.id === 'farmer2').verification_status).toBe('pending');
+  });
+
+  test('no document on file is a 404 and removes nothing', async () => {
+    await expect(service.deleteOwnVerificationDocument('farmer1'))
+      .rejects.toMatchObject({ status: 404, code: 'VERIFICATION_NOT_FOUND' });
+    expect(mockHolder.removedPaths).toEqual([]);
+  });
+
+  test('a storage failure keeps the submission rows so the farmer can retry', async () => {
+    await service.submitVerification('farmer1', 'verification-docs/farmer1-abc.jpg');
+    mockHolder.storageRemoveFails = true;
+
+    await expect(service.deleteOwnVerificationDocument('farmer1'))
+      .rejects.toMatchObject({ status: 500, code: 'DOCUMENT_DELETE_FAILED' });
+    expect(db.verification_submissions).toHaveLength(1);
+    expect(db.profiles.find((p) => p.id === 'farmer1').verification_status).toBe('pending');
+  });
+});
+
 describe('routes mount the right guards', () => {
   let db;
 
@@ -482,7 +557,7 @@ describe('routes mount the right guards', () => {
     const requireAuth = require('../middleware/requireAuth');
     const guardLayer = verificationRoutes.stack.find((l) => !l.route && l.handle === requireAuth);
     expect(guardLayer).toBeDefined();
-    expect(verificationRoutes.stack.filter((l) => l.route).map((l) => l.route.path)).toEqual(['/submit']);
+    expect(verificationRoutes.stack.filter((l) => l.route).map((l) => l.route.path)).toEqual(['/submit', '/document']);
   });
 
   test('POST /submit handler creates the submission and answers 201', async () => {
