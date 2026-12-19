@@ -7,6 +7,7 @@ import CropPassportCard from '../components/CropPassportCard';
 import MandiPriceCard from '../components/MandiPriceCard';
 import NetEarnings from '../components/NetEarnings';
 import { validateImageFile } from '../utils/fileValidation';
+import { ensureGoogleMaps } from '../utils/loadGoogleMaps';
 
 const FarmerDashboard = () => {
   const { user, signOut } = useAuth();
@@ -190,16 +191,13 @@ const FarmerDashboard = () => {
     finally { setLoading(false); }
   };
 
-  // Wait for Google SDK to load
+  // Load the Google SDK only if a key is configured; reverseGeocode
+  // falls back to a keyless geocoder when it is not.
   useEffect(() => {
     if (userLocation && locationName === 'Set Farm Area') {
-        const checkSDK = setInterval(() => {
-            if (window.google && window.google.maps && window.google.maps.Geocoder) {
-                reverseGeocode(userLocation.lat, userLocation.lng);
-                clearInterval(checkSDK);
-            }
-        }, 1000);
-        return () => clearInterval(checkSDK);
+        ensureGoogleMaps().finally(() => {
+            reverseGeocode(userLocation.lat, userLocation.lng);
+        });
     }
   }, [userLocation, locationName]);
 
