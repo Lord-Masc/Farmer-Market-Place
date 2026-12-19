@@ -23,4 +23,16 @@ router.post('/submit', async (req, res, next) => {
   }
 });
 
+// Delete own verification document(s) and withdraw verification.
+// Owner-only by construction: the service keys off req.user.id and only
+// touches document paths under that farmer's own prefix.
+router.delete('/document', async (req, res, next) => {
+  try {
+    const result = await verificationService.deleteOwnVerificationDocument(req.user.id);
+    return res.status(200).json(result);
+  } catch (err) {
+    return next(err);
+  }
+});
+
 module.exports = router;

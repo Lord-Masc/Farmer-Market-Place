@@ -79,7 +79,7 @@ const ConfirmedOrders = () => {
                                         <p className="text-xl font-black text-slate-900">₹{order.total_price}</p>
                                     </div>
                                     <p className="text-[9px] text-emerald-600 font-black uppercase flex items-center gap-1.5 mt-1 tracking-widest">
-                                        🛡️ ESCROW PROTECTED
+                                        🛡️ PAYMENT VERIFIED
                                     </p>
                                 </div>
 

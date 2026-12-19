@@ -33,6 +33,22 @@ const UserProfile = () => {
         }
     };
 
+    // Delete own identity document: removes the stored file and
+    // withdraws verification (status returns to Unverified).
+    const handleVerificationDelete = async () => {
+        if (!window.confirm('Delete your verification document? The stored file is removed and your verification is withdrawn.')) return;
+        setVerificationSubmitting(true);
+        setVerificationError('');
+        try {
+            await verificationFetch('/document', { method: 'DELETE' });
+            await fetchProfile();
+        } catch (err) {
+            setVerificationError(err.message);
+        } finally {
+            setVerificationSubmitting(false);
+        }
+    };
+
     useEffect(() => {
         if (!user) {
             navigate('/login');
@@ -218,6 +234,23 @@ const UserProfile = () => {
                                         >
                                             {verificationSubmitting ? 'Submitting...' : 'Submit for verification'}
                                         </button>
+                                    </div>
+                                )}
+                                {['pending', 'verified', 'rejected'].includes(profile?.verification_status) && (
+                                    <div className="mt-4">
+                                        {verificationError && (
+                                            <p className="text-sm font-bold text-red-500 mb-2">{verificationError}</p>
+                                        )}
+                                        <button
+                                            onClick={handleVerificationDelete}
+                                            disabled={verificationSubmitting}
+                                            className="text-sm font-bold text-red-500 hover:text-red-600 disabled:opacity-50"
+                                        >
+                                            Delete my verification document
+                                        </button>
+                                        <p className="text-xs font-bold text-gray-400 mt-1">
+                                            Removes the stored identity document and withdraws your verification.
+                                        </p>
                                     </div>
                                 )}
                             </div>
