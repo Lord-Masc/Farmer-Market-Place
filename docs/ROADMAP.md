@@ -67,6 +67,14 @@ Five upgrade PRs plus a CI fix were merged into `main`:
   ([live-test-runbook.md](live-test-runbook.md)) stopped at farmer
   identity verification (needs a genuine ID document upload). Backend
   health and farmer sign-up passed live.
+- **Sensitive-data live re-verification** — by design, verification
+  documents live in the private `verification-docs` bucket (no storage
+  policies; service-role backend only, admins view via 5-minute signed
+  URLs), and farmers can delete their own document
+  (`DELETE /api/verification/document`, which also withdraws their
+  verification). The live bucket/policy state still needs re-verifying
+  in the Supabase dashboard by the project owner before real users
+  upload identity documents.
 - **Security re-audit** — Strix pentest scope is documented in
   [ai/PENTEST_SCOPE.md](ai/PENTEST_SCOPE.md); the run itself needs
   explicit go-ahead (and credits).
@@ -78,11 +86,12 @@ Five upgrade PRs plus a CI fix were merged into `main`:
   migration live → create its private bucket where listed → push branch
   files to main → live-verify. Full steps:
   [ai/LAUNCH_CHECKLIST.md](ai/LAUNCH_CHECKLIST.md).
-- Backend tests at the Stage 10 merge: 457/457 pass, 25 suites
-  (`cd backend && npm test -- --runInBand`). Passing unit tests do not
+- Backend tests at the Stage 10 merge: 457/457 pass, 25 suites.
+  Current: 587/587 pass, 30 suites (run 2026-12-20 on main `9a1cea0`,
+  `cd backend && npm test -- --runInBand`). Passing unit tests do not
   establish live Razorpay or Supabase integration.
-- End-to-end UI flows (mocked, no live services): 4 Playwright specs in
-  `tests/e2e/` (`npx playwright test --config tests/e2e/playwright.config.js`),
+- End-to-end UI flows (mocked, no live services): 6 Playwright specs
+  (counted 2026-12-20; `npx playwright test --config tests/e2e/playwright.config.js`),
   including the full verified order flow with transporter booking and
   OTP delivery. The live version of that flow is a manual smoke test —
   [live-test-runbook.md](live-test-runbook.md).

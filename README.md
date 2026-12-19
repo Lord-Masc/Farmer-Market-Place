@@ -20,12 +20,14 @@
 
 ## About
 
-**AgroConnect** is a 2-sided agri marketplace connecting farmers and buyers, with Razorpay payment tracking and an escrow-style order flow.
+**AgroConnect** is a 2-sided agri marketplace connecting farmers and buyers, with Razorpay payment verification and order-status tracking.
 
 The problem it solves: a farmer lists produce, a buyer orders it — but who makes sure the money and the goods both move correctly? AgroConnect puts a verified flow in between: the farmer approves the order, stock is reserved atomically (so two buyers can never buy the same last kilo), the buyer pays through Razorpay, the payment is verified server-side, and delivery confirmation moves the order to completed. If an order expires unconfirmed, an hourly job refunds it automatically — exactly once.
 
 - 👨‍🌾 **Farmers** — list products, manage inventory, approve orders, ship and confirm deliveries.
 - 🛒 **Buyers** — browse products, place orders, pay securely, track order status.
+> Fork of [Lord-Masc/Farmer-Market-Place](https://github.com/Lord-Masc/Farmer-Market-Place) (upstream). My contribution — payment backend, database/security, and the stage modules — is detailed in [My Contribution](#my-contribution); inherited code is the upstream project's.
+
 - 🔒 **Trust built in** — Supabase Auth + PostgreSQL Row Level Security, server-side amount checks, constant-time payment-signature verification, and idempotent refunds (50 parallel refund requests still produce exactly one refund).
 
 ## 🔴 Live Demo
@@ -33,7 +35,7 @@ The problem it solves: a farmer lists produce, a buyer orders it — but who mak
 | | Link |
 |---|---|
 | **App (frontend)** | https://farmer-market-place-six.vercel.app |
-| **Escrow API (backend)** | https://farmer-escrow-backend.onrender.com |
+| **Payment API (backend)** | https://farmer-escrow-backend.onrender.com |
 
 > The backend runs on Render Free — it sleeps after inactivity, so the first request after a while can take ~50 seconds to wake up. The old `farmer-market-place-mu.vercel.app` deployment is retired (it pointed at a deleted Supabase project) — please use the link above.
 
@@ -42,7 +44,7 @@ The problem it solves: a farmer lists produce, a buyer orders it — but who mak
 Everything below is merged into `main` and runs in the live app above. Build history (stages 0–11) and pending work live in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 - **Marketplace** — product listings with search by name, category filter, price sort and pagination (`/products`, 12 per page, server-side via PostgREST).
-- **Order flow** — farmer approves the order, stock is reserved atomically, the buyer pays through Razorpay, the payment is verified server-side, the farmer ships (transporter booking), and the buyer's delivery OTP confirmation completes the order.
+- **Order flow** — farmer approves the order, stock is reserved atomically, the buyer pays through Razorpay, the payment is verified server-side, the farmer ships (transporter booking), and the buyer's delivery OTP confirmation completes the order. Payment states such as `HELD`/`RELEASED` are internal order statuses, not a farmer payout (see [Payment and payout limitation](#payment-and-payout-limitation)).
 - **Auto-refund** — an hourly job refunds expired/unconfirmed orders, exactly once per order (see [Refund safety](#refund-safety)).
 - **Trust & verification** — farmer identity verification, crop passports, dispute handling, and Supabase Auth + Row Level Security throughout.
 - **Negotiation & group buying** — buyers can negotiate, and group buys pool demand across buyers.
@@ -68,7 +70,7 @@ Shipped code with a pending switch — details in [docs/ROADMAP.md](docs/ROADMAP
 ├── src/                  # React frontend (Vite) — what the user sees
 │   ├── components/       # Reusable UI pieces (Navbar, Hero, Features, Footer…)
 │   ├── pages/            # One file per screen (Home, dashboards, checkout…)
-│   ├── services/         # How the frontend talks out: Supabase client, escrow API calls, product queries
+│   ├── services/         # How the frontend talks out: Supabase client, payment API calls, product queries
 │   ├── context/          # AuthContext — who is signed in, buyer or farmer
 │   ├── hooks/            # Shared React hooks
 │   ├── utils/            # Small shared helpers
@@ -79,7 +81,7 @@ Shipped code with a pending switch — details in [docs/ROADMAP.md](docs/ROADMAP
 │   ├── controllers/      # escrowController.js — request in, response out
 │   ├── services/         # escrowService.js — the real work: Razorpay, stock, refunds
 │   ├── middleware/       # requireAuth (Supabase JWT) + security (CORS, headers, rate limit)
-│   ├── tests/            # Jest tests — escrow, refunds, verification, passports, negotiation, group selling, logistics, disputes, assistant, notifications, admin
+│   ├── tests/            # Jest tests — payments, refunds, verification, passports, negotiation, group selling, logistics, disputes, assistant, notifications, admin
 │   └── utils/            # Shared errors
 ├── supabase/migrations/  # THE database source of truth — apply in filename order on a fresh project
 ├── render.yaml           # Render Blueprint: how the backend deploys (rootDir backend)
@@ -90,12 +92,15 @@ Shipped code with a pending switch — details in [docs/ROADMAP.md](docs/ROADMAP
 └── backend/package.json  # Backend scripts: npm run dev / start (port 5001), npm test
 ```
 
-How it fits together: Vercel (frontend) → Render (escrow backend) → Supabase (Auth + Postgres). The frontend also talks to Supabase directly for login, profiles, and product listings.
-Run it locally: `npm run dev` in the root starts the frontend (port 5173) and the escrow backend (port 5001) together.
+How it fits together: Vercel (frontend) → Render (payment backend) → Supabase (Auth + Postgres). The frontend also talks to Supabase directly for login, profiles, and product listings.
+Run it locally: `npm run dev` in the root starts the frontend (port 5173) and the payment backend (port 5001) together.
 Note: there used to be a second backend in `Server/` — it was dead (nothing called it) and was deleted. The old stale-schema folder was deleted too; `supabase/migrations/` is the only schema.
 
 ## Tech Stack
 React.js, Tailwind CSS, Node.js, Express.js, Supabase, PostgreSQL
+
+## Tests
+Backend: 587 Jest tests across 30 suites passing (run 2026-12-20, `cd backend && npm test -- --runInBand`). Frontend: 6 mocked Playwright specs in `tests/e2e/` (counted 2026-12-20; no live services). CI runs the frontend build + backend tests on every pull request and push to `main`. Live integration against real Razorpay/Supabase is a separate manual smoke test — see [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## My Contribution
 Backend and database:
@@ -106,7 +111,7 @@ Backend and database:
 
 ## API Endpoints
 
-Escrow backend (`backend/server.js`, default port 5001). The same routes are
+Payment backend (`backend/server.js`, default port 5001). The same routes are
 also mounted at `/api/orders/*` for legacy dashboard support.
 
 | Method | Endpoint | Description |
