@@ -221,6 +221,7 @@ function seedDb() {
     refunds: [],
     idempotency_keys: [],
     audit_log: [],
+    disputes: [],
     notifications: [],
     notification_preferences: [],
   };

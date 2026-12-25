@@ -559,6 +559,25 @@ exports.markOrderAsShipped = async (order_id, farmer_id) => {
     return updated;
 };
 
+// An unresolved dispute (filed / under_review / evidence_requested)
+// freezes money movement: completion must not release and auto-refund
+// must not refund while an admin outcome is still pending. The admin
+// resolve path itself uses markRefundPending/refundOrder directly and
+// is deliberately not blocked here.
+async function openDisputeOrderIds(orderIds) {
+    if (!orderIds || orderIds.length === 0) return new Set();
+    const { data, error } = await supabase
+        .from('disputes')
+        .select('order_id,status')
+        .in('order_id', orderIds);
+    if (error) throw error;
+    return new Set((data || []).filter((d) => d.status !== 'resolved').map((d) => d.order_id));
+}
+
+async function hasOpenDispute(order_id) {
+    return (await openDisputeOrderIds([order_id])).has(order_id);
+}
+
 // 4. Mark Order as Completed — buyer-only, only from PAID
 // or SHIPPED, and only with a HELD payment. The order update is the
 // serialization point (gated on PAID/SHIPPED); if the payment release then
@@ -568,6 +587,9 @@ exports.markOrderAsCompleted = async (order_id, buyer_id) => {
     if (order.buyer_id !== buyer_id) throw notAccessible();
     if (!['PAID', 'SHIPPED'].includes(order.status)) {
         throw new AppError(409, 'ORDER_NOT_RELEASABLE', 'Only a paid or shipped order can be completed.');
+    }
+    if (await hasOpenDispute(order_id)) {
+        throw new AppError(409, 'DISPUTE_OPEN', 'This order has an open dispute and cannot be completed until it is resolved.');
     }
 
     // Capture the previous status BEFORE the update: the fetched row is a
@@ -1360,13 +1382,25 @@ exports.autoRefundJob = async () => {
 
         // Step 1: Move past-deadline refundable orders into the refund queue.
         // Idempotent (PAID/SHIPPED -> REFUND_PENDING); two runs setting the
-        // same target state is harmless.
-        const { error: enqueueError } = await supabase
+        // same target state is harmless. Orders with an open dispute are
+        // held out — auto-refund must not pre-empt the admin outcome.
+        const { data: due, error: dueError } = await supabase
             .from('orders')
-            .update({ status: 'REFUND_PENDING' })
+            .select('id')
             .in('status', ['PAID', 'SHIPPED'])
-            .lt('delivery_deadline', now);
-        if (enqueueError) throw enqueueError;
+            .lt('delivery_deadline', now)
+            .limit(500);
+        if (dueError) throw dueError;
+        const disputed = await openDisputeOrderIds((due || []).map((r) => r.id));
+        for (const row of due || []) {
+            if (disputed.has(row.id)) continue;
+            const { error: enqueueError } = await supabase
+                .from('orders')
+                .update({ status: 'REFUND_PENDING' })
+                .eq('id', row.id)
+                .in('status', ['PAID', 'SHIPPED']);
+            if (enqueueError) throw enqueueError;
+        }
         // NULL-deadline rows (M4): enqueue only those older than the grace
         // period WITH a payments row, one at a time — a bulk update cannot
         // express the payments-row check, and a row with no payment has no
@@ -1380,7 +1414,9 @@ exports.autoRefundJob = async () => {
             .lt('created_at', graceCutoff)
             .limit(100);
         if (nullDeadlineError) throw nullDeadlineError;
+        const nullDisputed = await openDisputeOrderIds((nullDeadline || []).map((r) => r.id));
         for (const row of nullDeadline || []) {
+            if (nullDisputed.has(row.id)) continue;
             const { data: payRows, error: payError } = await supabase.from('payments')
                 .select('id').eq('order_id', row.id).limit(1);
             if (payError) throw payError;
@@ -1423,7 +1459,19 @@ exports.autoRefundJob = async () => {
         // Step 3: Refund each claimed order. Rows claimed via the RPC are
         // already REFUND_PROCESSING, so process them directly (no re-claim).
         // Rows from the fallback select go through refundOrder's atomic claim.
+        // A dispute filed after enqueue still holds the refund: skip it
+        // this run and hand an RPC-claimed row back to the queue.
+        const claimedDisputed = await openDisputeOrderIds(claimed.map((o) => o.id));
         for (let order of claimed) {
+            if (claimedDisputed.has(order.id)) {
+                if (claimedViaRpc) {
+                    await supabase.from('orders')
+                        .update({ status: 'REFUND_PENDING' })
+                        .eq('id', order.id).eq('status', 'REFUND_PROCESSING');
+                }
+                console.log(`Auto refund held for Order ID: ${order.id} (open dispute)`);
+                continue;
+            }
             console.log(`Auto refunding Order ID: ${order.id}...`);
             try {
                 const res = claimedViaRpc
