@@ -15,11 +15,15 @@
 // - Partial refunds use escrowService.refundPartialOrder — same
 //   gateway idempotency + ledger, but NO order-status flip: the order
 //   stays PAID/SHIPPED and the payment stays HELD for the remainder.
-// - Replacement creates a NEW internal order via the existing escrow
-//   order creation (idempotency key `dispute-replacement-<id>`), with
-//   NO Razorpay order and NO charge — the replacement order is
-//   PENDING and the farmer confirms it like any new order. No
-//   payment row is ever created for a replacement.
+// - Replacement is BLOCKED (audit B6). It used to create an ordinary
+//   payable order at the current listing price, so the buyer who had
+//   already paid was charged a second time for the replacement. A
+//   genuine no-charge replacement cannot be represented today:
+//   orders.total_price has a CHECK (total_price > 0), order creation
+//   rejects a zero total, and ship/complete require a HELD payment
+//   row. Until the schema grows a waived-payment path, resolve with
+//   a refund and let the buyer place a fresh order — never charge
+//   twice for one delivery.
 // - Rejected moves no money. A note is required.
 //
 // SLA: sla_deadline = created_at + 7 days (DISPUTE_SLA_DAYS). A breach
@@ -49,7 +53,6 @@ const {
   markRefundPending,
   refundOrder,
   refundPartialOrder,
-  createMarketplaceOrder,
   findPartialRefundRow,
   partialRefundError,
 } = require('./escrowService');
@@ -386,7 +389,8 @@ async function updateStatus(adminId, disputeId, status) {
 // is the status gate (409 on a resolved dispute); the money paths
 // are the backstop. Refund first, then mark resolved, so a retry
 // after a partial success self-heals (refundOrder replays an already
-// REFUNDED order; the replacement key replays the same order).
+// REFUNDED order). Replacement is refused with a clear 409 (audit
+// B6, see header): it must never create a second payable order.
 async function resolveDispute(adminId, disputeId, { outcome, amount_paise, note } = {}) {
   await requireAdminRole(adminId);
   if (!RESOLUTIONS.includes(outcome)) {
@@ -399,6 +403,14 @@ async function resolveDispute(adminId, disputeId, { outcome, amount_paise, note 
   const dispute = await fetchDispute(disputeId);
   if (dispute.status === 'resolved') {
     throw new AppError(409, 'DISPUTE_RESOLVED', 'This dispute is already resolved.');
+  }
+  if (outcome === 'replacement') {
+    // Audit B6: a replacement order would be an ordinary payable
+    // order and the buyer would pay twice. The schema cannot hold a
+    // zero-charge order (total_price > 0 CHECK, HELD payment required
+    // to ship/complete), so refuse before anything is created and
+    // leave the dispute open for a refund resolution instead.
+    throw new AppError(409, 'REPLACEMENT_NOT_SUPPORTED', 'Replacement orders are not supported yet because they would charge the buyer a second time. Resolve with a refund instead and ask the buyer to place a new order.');
   }
   const order = await fetchOrder(dispute.order_id);
   if (!order) throw notAccessibleDispute();
@@ -428,20 +440,8 @@ async function resolveDispute(adminId, disputeId, { outcome, amount_paise, note 
     } else if (outcome === 'partial_refund') {
       await refundPartialOrder(order.id, amount_paise);
       resolutionAmountPaise = amount_paise;
-    } else if (outcome === 'replacement') {
-      const replacement = await createMarketplaceOrder(
-        order.buyer_id,
-        {
-          product_id: order.product_id,
-          quantity: order.quantity,
-          unit: order.unit_at_order,
-          delivery_address: order.delivery_address,
-          buyer_phone: order.buyer_phone,
-        },
-        `dispute-replacement-${disputeId}`,
-      );
-      replacementOrderId = replacement.id;
     }
+    // 'replacement' never reaches here: it is refused above (B6).
     // 'rejected' moves no money.
   } catch (err) {
     if (err instanceof AppError) throw err;
