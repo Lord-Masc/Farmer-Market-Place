@@ -291,9 +291,12 @@ async function negotiateAsGroup(callerId, groupId, body = {}) {
   if (group.requirement_id) {
     throw new AppError(409, 'GROUP_REQUIREMENT_EXISTS', 'This group buy already has a requirement.');
   }
+  // Requirement/offer quantities are kilograms (acceptance creates a kg
+  // order), so a quintal group's pooled total converts here; otherwise
+  // the negotiated order would be 100x too small.
   const requirement = await negotiationService.createRequirement(callerId, {
     crop: group.crop,
-    quantity: total,
+    quantity: group.unit === 'quintal' ? total * 100 : total,
     quality: body.quality,
     delivery_window_start: body.delivery_window_start,
     delivery_window_end: body.delivery_window_end,
