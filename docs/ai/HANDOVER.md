@@ -131,3 +131,10 @@
 - Checks: backend tests + frontend build run 2026-12-20 (results in PR body); secret scan clean. NOT verified live: Maps with a real key (none configured — key + domain restriction are Rishabh's Google Cloud step), live bucket/policy state in Supabase dashboard (project-owner step), live order flow (Rishabh's smoke test, test card only).
 - Remaining: merge is Lord-Masc's/Rishabh's; live page copy updates only when the merged main deploys. Pilot execution and Razorpay Route/KYC remain open (see ROADMAP/PILOT).
 - Next action: review + merge the PR, confirm the live meta description no longer says "escrow" after deploy, then Rishabh's steps above.
+
+## Trust and OTP guards (2026-12-25, branch `fix/trust-otp-guards`)
+- Done: new migration `supabase/migrations/20261225_trust_otp_guards.sql` (FILE ONLY, pending owner apply after the two 20261130 files) closing six direct-PostgREST holes from the 2026-12-25 audit: self-unsuspend via `profiles.suspended_at`, listing unhide via `products.status`, transporter self-rating, shipment `otp_hash`/`otp_salt` readable by order parties (OTP is salt-derived, so delivery confirmation was bypassable), admin views missing REVOKE, notification content rewrite, crop passport attachable to another farmer's product. SQL-content tests in `backend/tests/trustOtpGuards.test.js`.
+- Changed: migration (new), `backend/tests/trustOtpGuards.test.js` (new), this handover note. No backend or frontend code change; frontend never reads shipments directly and the backend reads them as service_role.
+- Checks: new test file run locally (see PR body); SQL reviewed by hand, no live Postgres apply and no pglast available in the worktree, so syntax is NOT machine-verified. Secret scan over the diff clean.
+- Remaining: OWNER APPLY STEP — run the migration in the Supabase SQL Editor, then verify with a test account per guard (suspended PATCH fails, otp columns unreadable, rating PATCH fails, passport on another farmer's product fails, notification title PATCH fails while read_at succeeds).
+- Next action: review + merge PR, owner applies migration, live-verify guards.
