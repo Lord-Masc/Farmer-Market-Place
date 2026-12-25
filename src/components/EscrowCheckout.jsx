@@ -8,7 +8,7 @@ const PaymentSuccessModal = ({ amount, onClose }) => (
         <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
 
         {/* Modal */}
-        <div className="relative bg-white rounded-3xl shadow-2xl max-w-md w-full p-8 text-center animate-[fadeInUp_0.4s_ease] max-h-[90vh] overflow-y-auto custom-scrollbar">
+        <div role="dialog" aria-modal="true" aria-label="Payment verified" className="relative bg-white rounded-3xl shadow-2xl max-w-md w-full p-8 text-center animate-[fadeInUp_0.4s_ease] max-h-[90vh] overflow-y-auto custom-scrollbar">
             {/* Glow ring */}
             <div className="absolute -top-8 left-1/2 -translate-x-1/2 w-20 h-20 bg-emerald-500 rounded-full flex items-center justify-center shadow-[0_0_40px_rgba(16,185,129,0.5)]">
                 <span className="text-4xl">🔒</span>

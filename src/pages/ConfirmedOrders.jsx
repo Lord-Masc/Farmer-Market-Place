@@ -12,6 +12,7 @@ const ConfirmedOrders = () => {
     // Custom UI states (Replacing browser popups)
     const [confirmModal, setConfirmModal] = useState({ show: false, orderId: null });
     const [statusToast, setStatusToast] = useState({ show: false, type: 'success', text: '' });
+    const [error, setError] = useState('');
 
     const fetchConfirmedOrders = async () => {
         const { data, error } = await supabase
@@ -74,7 +75,7 @@ const ConfirmedOrders = () => {
                     {orders.map(order => (
                         <div key={order.id} className="bg-white rounded-[32px] overflow-hidden shadow-sm border border-slate-100 hover:shadow-xl transition-all group">
                             <div className="h-48 relative overflow-hidden">
-                                <img src={order.product?.image_url_1} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
+                                <img src={order.product?.image_url_1} alt={order.product?.name || 'Ordered product'} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
                                 <div className="absolute top-4 right-4 bg-emerald-500/90 text-white px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider backdrop-blur-md">
                                     {order.status}
                                 </div>
@@ -109,7 +110,14 @@ const ConfirmedOrders = () => {
                             </div>
                         </div>
                     ))}
-                    {orders.length === 0 && !loading && (
+                    {error && !loading && (
+                        <div className="col-span-full py-16 text-center bg-white rounded-[48px] border-2 border-dashed border-red-200" role="alert">
+                            <span className="text-5xl block mb-4" aria-hidden="true">⚠️</span>
+                            <p className="text-slate-600 font-bold text-sm mb-6">{error}</p>
+                            <button onClick={fetchConfirmedOrders} className="px-6 py-3 bg-emerald-600 text-white rounded-2xl font-black text-xs uppercase tracking-widest hover:bg-emerald-700 transition-all">Try again</button>
+                        </div>
+                    )}
+                    {orders.length === 0 && !loading && !error && (
                         <div className="col-span-full py-32 text-center bg-white rounded-[48px] border-2 border-dashed border-slate-200">
                             <span className="text-5xl block mb-4">🌿</span>
                             <p className="text-slate-400 font-black uppercase tracking-widest text-xs">No Active Secured Orders Found</p>
@@ -122,7 +130,7 @@ const ConfirmedOrders = () => {
             {confirmModal.show && (
                 <div className="fixed inset-0 z-[200] flex items-center justify-center p-4">
                     <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm" onClick={() => setConfirmModal({ show: false, orderId: null })} />
-                    <div className="relative bg-white w-full max-w-sm rounded-[40px] p-10 shadow-2xl text-center animate-in zoom-in-95 duration-300">
+                    <div role="dialog" aria-modal="true" aria-label="Confirm delivery" className="relative bg-white w-full max-w-sm rounded-[40px] p-10 shadow-2xl text-center animate-in zoom-in-95 duration-300">
                         <div className="w-20 h-20 bg-emerald-100 text-emerald-600 text-4xl flex items-center justify-center rounded-3xl mx-auto mb-6">🛡️</div>
                         <h3 className="text-2xl font-black text-slate-900 mb-4">Release Payment?</h3>
                         <p className="text-sm text-slate-500 font-medium mb-10 leading-relaxed px-4">

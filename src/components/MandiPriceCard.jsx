@@ -8,6 +8,22 @@ import { fairPriceFetch } from '../services/escrowApi';
 // product grid (Product.jsx); the full card is for the dashboard.
 const inr = (n) => `₹${Number(n).toLocaleString('en-IN')}`;
 
+// Shared cache: the product grid renders one card per product, so the
+// same commodity would otherwise fire one request per card (up to 12
+// per page). One in-flight promise per key serves every card, and the
+// resolved result is reused across pages and searches.
+const priceCache = new Map();
+
+function fetchMandiPrice(key, commodity, state, mandi) {
+  if (!priceCache.has(key)) {
+    priceCache.set(key, fairPriceFetch(commodity, { state, mandi }).catch((err) => {
+      priceCache.delete(key); // a failure must not poison later retries
+      throw err;
+    }));
+  }
+  return priceCache.get(key);
+}
+
 function MandiPriceCard({ commodity, state, mandi, compact = false }) {
   // The fetched payload is stored with the request key it belongs to:
   // while a new commodity loads, data is null (loading) — the previous
@@ -17,7 +33,7 @@ function MandiPriceCard({ commodity, state, mandi, compact = false }) {
 
   useEffect(() => {
     let cancelled = false;
-    fairPriceFetch(commodity, { state, mandi })
+    fetchMandiPrice(key, commodity, state, mandi)
       .then((data) => { if (!cancelled) setResult({ key, data }); })
       .catch((err) => { if (!cancelled) setResult({ key, error: err.message || 'Mandi price unavailable right now.' }); });
     return () => { cancelled = true; };

@@ -93,7 +93,7 @@ const UserProfile = () => {
                         <div className="relative group mb-8">
                             <div className="w-40 h-40 rounded-full bg-cream border-4 border-amber ring-8 ring-amber/5 flex items-center justify-center overflow-hidden shadow-2xl transition-all group-hover:scale-105">
                                  {profile?.photo_url ? (
-                                     <img src={profile.photo_url} className="w-full h-full object-cover" />
+                                     <img src={profile.photo_url} alt="Your profile photo" className="w-full h-full object-cover" />
                                  ) : (
                                      <span className="text-6xl font-black text-green-deep opacity-10">{profile?.first_name?.charAt(0)}</span>
                                  )}
