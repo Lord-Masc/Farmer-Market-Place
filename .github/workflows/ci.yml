@@ -24,6 +24,33 @@ jobs:
       - run: npm test -- --runInBand
         working-directory: backend
 
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - run: npm run lint
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test --config tests/e2e/playwright.config.js
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-test-results
+          path: test-results/
+          retention-days: 7
+
   # Secret scan (Stage 0, unit 7): blocks .env files and key patterns from
   # landing in the tree. The gitleaks CLI binary is used directly (pinned
   # release, no license needed) instead of gitleaks-action v2, which requires
