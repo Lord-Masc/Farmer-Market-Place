@@ -44,6 +44,10 @@ const OTP_LOCK_MINUTES = 15;
 const PROOF_BUCKET = 'delivery-proofs';
 const SIGNED_URL_TTL_SECONDS = 300;
 const SHIPMENT_STATUSES = ['booked', 'picked_up', 'in_transit', 'out_for_delivery', 'delivered', 'cancelled'];
+// The window end becomes orders.delivery_deadline, which gates buyer
+// refund and auto-refund — an unbounded end (e.g. year 2099) would lock
+// the buyer's money indefinitely, so the promise is capped.
+const MAX_DELIVERY_WINDOW_DAYS = 30;
 
 // Forward-only transitions. Cancel is allowed from booked/picked_up
 // (by the transporter or the order's farmer); 'delivered' is absent on
@@ -187,19 +191,29 @@ async function bookShipment(farmerId, body = {}) {
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) {
     throw validationError('delivery_window_end must be after delivery_window_start.');
   }
+  const maxWindowMs = MAX_DELIVERY_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+  if (end.getTime() - start.getTime() > maxWindowMs || end.getTime() > Date.now() + maxWindowMs) {
+    throw validationError(`delivery_window_end must be within ${MAX_DELIVERY_WINDOW_DAYS} days.`);
+  }
   const order = await fetchOrderForFarmer(order_id, farmerId);
   // One shipment per order: the UNIQUE backstop is the race guard, but
   // this read gives the clean 409 (the order is SHIPPED by now, so the
-  // PAID check below would otherwise fire first on a re-booking).
+  // PAID check below would otherwise fire first on a re-booking). A
+  // CANCELLED shipment is the one exception: it is reused for the
+  // re-booking (same row, fresh OTP/window) instead of dead-ending the
+  // order in SHIPPED forever.
   const { data: existing, error: existingError } = await supabaseAdmin
     .from('shipments')
-    .select('id')
+    .select('*')
     .eq('order_id', order_id);
   if (existingError) throw existingError;
-  if (getSingle(existing)) {
+  const cancelled = getSingle(existing);
+  if (cancelled && cancelled.status !== 'cancelled') {
     throw new AppError(409, 'SHIPMENT_ALREADY_EXISTS', 'This order already has a shipment.');
   }
-  if (order.status !== 'PAID') {
+  // PAID is the normal path; SHIPPED with a cancelled shipment is the
+  // legacy stuck state from before cancel reverted the order.
+  if (order.status !== 'PAID' && !(order.status === 'SHIPPED' && cancelled)) {
     throw new AppError(409, 'ORDER_NOT_SHIPPABLE', 'Only a paid order can be shipped.');
   }
   let transporter = null;
@@ -214,35 +228,56 @@ async function bookShipment(farmerId, body = {}) {
     }
   }
 
-  const id = crypto.randomUUID();
+  const id = cancelled ? cancelled.id : crypto.randomUUID();
   const salt = crypto.randomBytes(16).toString('hex');
   const otpHash = hashOtp(salt, deriveOtp(salt, id));
-  const { data: inserted, error: insertError } = await supabaseAdmin
-    .from('shipments')
-    .insert({
-      id, order_id, transporter_id: transporter ? transporter.id : null,
-      status: 'booked', price_paise,
-      delivery_window_start: start.toISOString(), delivery_window_end: end.toISOString(),
-      otp_hash: otpHash, otp_salt: salt, otp_attempts: 0, otp_locked_until: null,
-      proof_photo_paths: [], gps_trail: [],
-    })
-    .select('*');
-  if (insertError) {
-    if (isDuplicateKey(insertError)) {
+  const fields = {
+    transporter_id: transporter ? transporter.id : null,
+    status: 'booked', price_paise,
+    delivery_window_start: start.toISOString(), delivery_window_end: end.toISOString(),
+    otp_hash: otpHash, otp_salt: salt, otp_attempts: 0, otp_locked_until: null,
+    proof_photo_paths: [], gps_trail: [],
+  };
+  let shipment;
+  if (cancelled) {
+    // Reuse the cancelled row, gated on it still being cancelled so a
+    // parallel re-booking cannot both win.
+    const { data: updated, error: updateError } = await supabaseAdmin
+      .from('shipments')
+      .update(fields)
+      .eq('id', id)
+      .eq('status', 'cancelled')
+      .select('*');
+    if (updateError) throw updateError;
+    shipment = getSingle(updated);
+    if (!shipment) {
       throw new AppError(409, 'SHIPMENT_ALREADY_EXISTS', 'This order already has a shipment.');
     }
-    throw insertError;
+  } else {
+    const { data: inserted, error: insertError } = await supabaseAdmin
+      .from('shipments')
+      .insert({ id, order_id, ...fields })
+      .select('*');
+    if (insertError) {
+      if (isDuplicateKey(insertError)) {
+        throw new AppError(409, 'SHIPMENT_ALREADY_EXISTS', 'This order already has a shipment.');
+      }
+      throw insertError;
+    }
+    shipment = getSingle(inserted);
   }
-  const shipment = getSingle(inserted);
 
   // Ship through the existing escrow path (PAID -> SHIPPED, farmer
   // ownership enforced there too). If it fails after the insert, remove
-  // the orphan shipment so a retry can book cleanly.
-  try {
-    await markOrderAsShipped(order_id, farmerId);
-  } catch (err) {
-    await supabaseAdmin.from('shipments').delete().eq('id', id);
-    throw err;
+  // the orphan shipment so a retry can book cleanly. The legacy stuck
+  // state is already SHIPPED, so there is nothing to flip.
+  if (order.status === 'PAID') {
+    try {
+      await markOrderAsShipped(order_id, farmerId);
+    } catch (err) {
+      if (!cancelled) await supabaseAdmin.from('shipments').delete().eq('id', id);
+      throw err;
+    }
   }
   const { data: deadlineRows, error: deadlineError } = await supabaseAdmin
     .from('orders')
@@ -259,7 +294,8 @@ async function bookShipment(farmerId, body = {}) {
   // Stage 9: buyer + farmer learn the delivery was booked. (The escrow
   // call above already emitted order_shipped to the buyer.)
   await notificationService.emit({
-    eventId: `shipment:${id}:booked`, type: 'shipment_booked',
+    eventId: cancelled ? `shipment:${id}:rebooked:${Date.now()}` : `shipment:${id}:booked`,
+    type: 'shipment_booked',
     userIds: [order.buyer_id, order.farmer_id],
     payload: { shipment_id: id, order_id, price_paise },
   });
@@ -323,6 +359,19 @@ async function updateShipmentStatus(callerId, shipmentId, { status, lat, lng } =
   if (!row) {
     throw new AppError(409, 'INVALID_TRANSITION', 'This status change is not allowed for the shipment.');
   }
+  if (status === 'cancelled' && order && order.status === 'SHIPPED') {
+    // Un-ship the order so the farmer can re-book instead of the order
+    // dead-ending in SHIPPED. The refund deadline never moves later
+    // than the original promise or the standard two-day grace.
+    const grace = Date.now() + 2 * 24 * 60 * 60 * 1000;
+    const promised = order.delivery_deadline ? new Date(order.delivery_deadline).getTime() : grace;
+    const { error: revertError } = await supabaseAdmin
+      .from('orders')
+      .update({ status: 'PAID', delivery_deadline: new Date(Math.min(promised, grace)).toISOString() })
+      .eq('id', shipment.order_id)
+      .eq('status', 'SHIPPED');
+    if (revertError) throw revertError;
+  }
   await appendEvent(shipmentId, status, callerId, lat, lng);
   if (status === 'cancelled') {
     await logAudit(callerId, 'shipment.cancelled', { shipment_id: shipmentId, order_id: shipment.order_id });
@@ -337,6 +386,35 @@ async function updateShipmentStatus(callerId, shipmentId, { status, lat, lng } =
     payload: { shipment_id: shipmentId, order_id: shipment.order_id, status },
   });
   return publicShipment(row);
+}
+
+// Count one failed OTP attempt atomically: the update is gated on the
+// attempts value just read, so parallel wrong guesses cannot all write
+// the same increment and slip past the lockout. A gated update that
+// matches nothing lost the race — re-read and retry; if the lock has
+// landed meanwhile, answer 429 instead of counting further.
+async function recordFailedOtpAttempt(shipmentId) {
+  for (let retry = 0; retry < 20; retry++) {
+    const fresh = await fetchShipment(shipmentId);
+    if (fresh.otp_locked_until && new Date(fresh.otp_locked_until).getTime() > Date.now()) {
+      throw new AppError(429, 'OTP_LOCKED', 'Too many failed attempts. Try again after the lockout ends.');
+    }
+    const attempts = (fresh.otp_attempts || 0) + 1;
+    const locked = attempts >= OTP_MAX_ATTEMPTS
+      ? new Date(Date.now() + OTP_LOCK_MINUTES * 60 * 1000).toISOString()
+      : null;
+    let query = supabaseAdmin
+      .from('shipments')
+      .update({ otp_attempts: attempts, otp_locked_until: locked })
+      .eq('id', shipmentId);
+    query = fresh.otp_attempts == null
+      ? query.is('otp_attempts', null)
+      : query.eq('otp_attempts', fresh.otp_attempts);
+    const { data, error } = await query.select('id');
+    if (error) throw error;
+    if (getSingle(data)) return;
+  }
+  throw new AppError(429, 'OTP_LOCKED', 'Too many failed attempts. Try again after the lockout ends.');
 }
 
 // POST /api/shipments/:id/verify-otp — caller is the shipment's
@@ -362,9 +440,23 @@ async function verifyOtp(callerId, shipmentId, { otp, proof_photo_path } = {}) {
   if (shipment.otp_locked_until && new Date(shipment.otp_locked_until).getTime() > Date.now()) {
     throw new AppError(429, 'OTP_LOCKED', 'Too many failed attempts. Try again after the lockout ends.');
   }
-  // Proof first: a missing photo never consumes an OTP attempt.
-  if (typeof proof_photo_path !== 'string' || !proof_photo_path.startsWith(`${PROOF_BUCKET}/`)) {
-    throw new AppError(422, 'PROOF_REQUIRED', 'A delivery proof photo is required.');
+  // Proof first: a missing photo never consumes an OTP attempt. The
+  // path must be the caller's own upload (uploads are stored under
+  // delivery-proofs/<uid>-<uuid>.<ext>) and the object must exist —
+  // another delivery's proof, or a made-up path, is not evidence.
+  if (typeof proof_photo_path !== 'string'
+    || !proof_photo_path.startsWith(`${PROOF_BUCKET}/${callerId}-`)) {
+    throw new AppError(422, 'PROOF_REQUIRED', 'A delivery proof photo uploaded by you is required.');
+  }
+  const proofName = proof_photo_path.slice(PROOF_BUCKET.length + 1);
+  const { data: proofObjects, error: proofError } = await supabaseAdmin.storage
+    .from(PROOF_BUCKET)
+    .list(PROOF_BUCKET, { search: proofName });
+  if (proofError) {
+    throw new AppError(500, 'PROOF_CHECK_FAILED', 'Could not verify the delivery proof photo. Please try again.');
+  }
+  if (!(proofObjects || []).some((o) => o && o.name === proofName)) {
+    throw new AppError(422, 'PROOF_REQUIRED', 'A delivery proof photo uploaded by you is required.');
   }
   if (typeof otp !== 'string' || !otp) {
     throw validationError('otp is required.');
@@ -380,14 +472,7 @@ async function verifyOtp(callerId, shipmentId, { otp, proof_photo_path } = {}) {
     matches = false;
   }
   if (!matches) {
-    const attempts = (shipment.otp_attempts || 0) + 1;
-    const locked = attempts >= OTP_MAX_ATTEMPTS
-      ? new Date(Date.now() + OTP_LOCK_MINUTES * 60 * 1000).toISOString()
-      : null;
-    await supabaseAdmin
-      .from('shipments')
-      .update({ otp_attempts: attempts, otp_locked_until: locked })
-      .eq('id', shipmentId);
+    await recordFailedOtpAttempt(shipmentId);
     throw new AppError(401, 'INVALID_OTP', 'The OTP is incorrect.');
   }
 

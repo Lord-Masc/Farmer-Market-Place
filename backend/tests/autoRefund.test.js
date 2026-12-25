@@ -107,7 +107,7 @@ describe('autoRefundJob NULL-deadline guard (M4)', () => {
 
   beforeEach(() => {
     jest.resetModules();
-    db = { orders: [], payments: [], refunds: [] };
+    db = { orders: [], payments: [], refunds: [], disputes: [] };
     mockHolder.supabase = makeSupabaseMock(db);
     mockHolder.razorpay = {
       orders: {},
@@ -162,6 +162,18 @@ describe('autoRefundJob NULL-deadline guard (M4)', () => {
   test('past-deadline order with a payment row still refunds (existing behaviour)', async () => {
     const order = seedOrder({ delivery_deadline: daysAgo(1) });
     seedPayment(order);
+    await service.autoRefundJob();
+    expect(order.status).toBe('REFUNDED');
+  });
+
+  test('past-deadline order with an open dispute is held, not refunded', async () => {
+    const order = seedOrder({ status: 'SHIPPED', delivery_deadline: daysAgo(1) });
+    seedPayment(order);
+    db.disputes.push({ id: 'd1', order_id: order.id, status: 'filed' });
+    await service.autoRefundJob();
+    expect(order.status).toBe('SHIPPED');
+    expect(mockHolder.razorpay.payments.refund).not.toHaveBeenCalled();
+    db.disputes[0].status = 'resolved';
     await service.autoRefundJob();
     expect(order.status).toBe('REFUNDED');
   });
