@@ -276,7 +276,7 @@ const NegotiationThread = () => {
             onChange={(e) => setTiers(tiers.map((t, j) => (j === i ? { ...t, min_quantity: e.target.value } : t)))}
           />
           <input
-            type="number" min="0.01" step="0.01" placeholder="Price (₹)"
+            type="number" min="0.01" step="0.01" placeholder="Price (₹ per kg)"
             aria-label={`Price in rupees for tier ${i + 1}`}
             className="flex-1 bg-cream rounded-xl p-3"
             value={tier.price}
@@ -296,11 +296,11 @@ const NegotiationThread = () => {
   const offerFormFields = (form, setForm, tiers, setTiers, prefix) => (
     <>
       <div>
-        <label className="text-xs font-bold uppercase text-gray-600" htmlFor={`${prefix}-price`}>Price (₹)</label>
+        <label className="text-xs font-bold uppercase text-gray-600" htmlFor={`${prefix}-price`}>Price (₹ per kg)</label>
         <input id={`${prefix}-price`} required type="number" min="0.01" step="0.01" className="w-full bg-cream rounded-xl p-4 mt-1" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} />
       </div>
       <div>
-        <label className="text-xs font-bold uppercase text-gray-600" htmlFor={`${prefix}-quantity`}>Quantity</label>
+        <label className="text-xs font-bold uppercase text-gray-600" htmlFor={`${prefix}-quantity`}>Quantity (kg)</label>
         <input id={`${prefix}-quantity`} required type="number" min="0.01" step="0.01" className="w-full bg-cream rounded-xl p-4 mt-1" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} />
       </div>
       <div className="md:col-span-2">

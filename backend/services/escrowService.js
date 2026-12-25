@@ -214,12 +214,21 @@ exports.createMarketplaceOrder = async (buyerId, input = {}, idempotencyKey, opt
 
     try {
         const { data: productRows, error: productError } = await supabase.from('products')
-            .select('id,farmer_id,user_price,price,quantity').eq('id', product_id);
+            .select('id,farmer_id,user_price,price,quantity,unit').eq('id', product_id);
         if (productError) throw productError;
         const product = getSingle(productRows);
         if (!product) throw notAccessible();
         if (product.farmer_id === buyerId) {
             throw new AppError(403, 'FORBIDDEN', 'You cannot order your own product.');
+        }
+        // Canonical listing basis: products.quantity is kilograms and
+        // user_price is rupees per kg (the listing form converts quintal
+        // entries at submit). A row still carrying unit='quintal' predates
+        // that conversion, so its quantity/price are per quintal and this
+        // maths would misprice it 100x. Refuse until the farmer re-saves
+        // the listing (the edit form converts it) or it is backfilled.
+        if (product.unit === 'quintal') {
+            throw new AppError(409, 'LISTING_UNIT_LEGACY', 'This listing uses old quintal pricing. The farmer must re-save it before it can be ordered.');
         }
         const multiplier = unit === 'quintal' ? 100 : 1;
         if (Number(product.quantity) < qty * multiplier) {
