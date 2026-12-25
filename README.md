@@ -41,7 +41,7 @@ The problem it solves: a farmer lists produce, a buyer orders it — but who mak
 
 ## What you can use today
 
-Everything below is merged into `main` and runs in the live app above. Build history (stages 0–11) and pending work live in [docs/ROADMAP.md](docs/ROADMAP.md).
+Everything below is merged into `main`. Merged is not the same as deployed: the live app above can lag `main` until the owner deploys, so treat this list as what the code does, and check the live app itself for what is actually running there today. Build history (stages 0–11) and pending work live in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 - **Marketplace** — product listings with search by name, category filter, price sort and pagination (`/products`, 12 per page, server-side via PostgREST).
 - **Order flow** — farmer approves the order, stock is reserved atomically, the buyer pays through Razorpay, the payment is verified server-side, the farmer ships (transporter booking), and the buyer's delivery OTP confirmation completes the order. Payment states such as `HELD`/`RELEASED` are internal order statuses, not a farmer payout (see [Payment and payout limitation](#payment-and-payout-limitation)).
@@ -123,7 +123,7 @@ also mounted at `/api/orders/*` for legacy dashboard support.
 | POST | /api/escrow/ship-order | Mark order shipped |
 | POST | /api/escrow/confirm-delivery | Mark order completed and update internal payment status |
 | POST | /api/escrow/refund | Idempotent refund (see Refund safety) |
-| GET | /health | Escrow backend health check |
+| GET | /health | Payment backend health check |
 
 ## Refund safety
 
@@ -140,11 +140,11 @@ also mounted at `/api/orders/*` for legacy dashboard support.
 1. `git clone` the repo and run `npm install` (root and `backend/` each have their own `package.json` where applicable)
 2. Copy each `.env.example` to `.env` and add your own keys — root `.env.example` (frontend), `backend/.env.example`. Never commit a real `.env`.
 3. On a FRESH Supabase project, apply every file in `supabase/migrations/` in filename order in the SQL editor.
-4. Run the frontend with `npm run dev`; run the escrow backend with `npm run dev` in `backend/` (port 5001).
+4. Run the frontend with `npm run dev`; run the payment backend with `npm run dev` in `backend/` (port 5001).
 
 ## Deployment
 - **Frontend — Vercel:** deploys from this repo. Set `VITE_ESCROW_API_URL` to the Render backend URL (see below), plus `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_RAZORPAY_KEY_ID`, `VITE_GOOGLE_MAPS_API_KEY`.
-- **Escrow backend — Render:** live at https://farmer-escrow-backend.onrender.com. `render.yaml` (Blueprint) defines the web service — `rootDir: backend`, build `npm install`, start `node server.js`, health check `/health`. Node is a bounded range (`NODE_VERSION: ">=22 <25"`), not an exact pin. Set these in the Render dashboard (never in the repo): `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`. Optional, env-gated provider adapters (off until set — the stubs fail closed without them): `GROQ_API_KEY` (+ `GROQ_MODEL`) for the AI assistant, `BREVO_API_KEY` + `BREVO_SENDER_EMAIL` (+ `BREVO_SENDER_NAME`) for email notifications, `HTTPSMS_API_KEY` + `HTTPSMS_FROM` for SMS notifications (the httpSMS account also needs a gateway phone linked).
+- **Payment backend — Render:** live at https://farmer-escrow-backend.onrender.com. `render.yaml` (Blueprint) defines the web service — `rootDir: backend`, build `npm install`, start `node server.js`, health check `/health`. Node is a bounded range (`NODE_VERSION: ">=22 <25"`), not an exact pin. Set these in the Render dashboard (never in the repo): `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`. Also read by the backend: `ALLOWED_ORIGINS` (comma-separated CORS allowlist; `FRONTEND_URL` is the single-origin fallback) and `DATA_GOV_API_KEY` (data.gov.in key for the mandi price sync; without it the sync no-ops and FairPrice data goes stale). Optional, env-gated provider adapters (off until set — the stubs fail closed without them): `GROQ_API_KEY` (+ `GROQ_MODEL`) for the AI assistant, `BREVO_API_KEY` + `BREVO_SENDER_EMAIL` (+ `BREVO_SENDER_NAME`) for email notifications, `HTTPSMS_API_KEY` + `HTTPSMS_FROM` for SMS notifications (the httpSMS account also needs a gateway phone linked).
 - **Database — Supabase (new project):** create a fresh project, apply all migrations in `supabase/migrations/` in filename order (see Setup step 3), and use its URL/keys in the Vercel and Render env vars above. The old project's keys are not used anywhere in this repo.
 
 ## Screenshots

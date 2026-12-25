@@ -100,3 +100,24 @@ Five upgrade PRs plus a CI fix were merged into `main`:
   with no DB or Razorpay init, and startup logs the bind time.
 - What to watch in production is documented in
   [monitoring.md](monitoring.md) — no new paid service.
+
+## Audit fix wave (2026-12-25)
+
+A full-codebase audit of `main` at `589fbfe` is recorded in
+[AUDIT-2026-12-25.md](AUDIT-2026-12-25.md): 0 critical, 9 high,
+36 medium and 22 low findings, plus competitor comparison against
+e-NAM, DeHaat, Ninjacart and AgroStar. The fix wave runs as separate
+logical changes per cluster (security/RLS, payment/order lifecycle,
+frontend, CI/docs) so each can be reviewed and merged on its own.
+
+Status at the time of writing: the CI/docs cluster is done in the
+change that added the audit report — lint and mocked Playwright e2e
+now run in CI, the eslint config scopes node/jest globals (lint went
+from 3808 problems to 0 errors with 8 pre-existing warnings), env
+examples and README document `DATA_GOV_API_KEY`, `ALLOWED_ORIGINS`
+and `FRONTEND_URL`, and stale live-app/monitoring claims are
+corrected. The remaining clusters and the owner steps (applying the
+two file-only migrations, Razorpay Route/KYC for farmer payout,
+deploying merged main, running the pilot) are tracked in the audit
+report's roadmap; nothing there is claimed done until it merges and,
+for live behaviour, is verified on the deployed app.

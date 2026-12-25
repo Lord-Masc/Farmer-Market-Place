@@ -17,9 +17,8 @@ const BuyerDashboard = () => {
   const activeTab = searchParams.get('tab') || 'Dashboard';
   const setActiveTab = (tab) => setSearchParams({ tab });
   const [profile, setProfile] = useState(null);
-  const [error, setError] = useState(null);
+  const [, setError] = useState(null);
   const [loading, setLoading] = useState(true);
-  const autocompleteRef = useRef(null);
   // One idempotency key per order-modal session: generated when the modal
   // opens, reused across retries of the same order, regenerated for the
   // next order — so a retried submit never creates a duplicate order.
@@ -253,7 +252,7 @@ const BuyerDashboard = () => {
             fetchMarketplaceProducts(userLocation?.lat, userLocation?.lng);
             productsSubscription = supabase
                 .channel('marketplace-updates')
-                .on('postgres_changes', { event: '*', schema: 'public', table: 'products' }, (payload) => {
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'products' }, () => {
                     fetchMarketplaceProducts(userLocation?.lat, userLocation?.lng);
                 })
                 .subscribe();
@@ -334,7 +333,7 @@ const BuyerDashboard = () => {
             fetchMarketplaceProducts(latitude, longitude);
             setShowLocationModal(false);
             alert("📍 Location Activated! Distance filtering is now Live. ✨");
-        }, (err) => {
+        }, () => {
             alert("Location access denied. Please allow it for local discovery.");
             setShowLocationModal(false);
         });
@@ -689,7 +688,7 @@ const BuyerDashboard = () => {
                 </div>
             </div>
         );
-      case 'My Orders':
+      case 'My Orders': {
         const filteredOrders = orders.filter(o => {
             if (orderFilter === 'All') return true;
             if (orderFilter === 'History') return o.status === 'DELIVERED' || o.status === 'CANCELLED';
@@ -825,6 +824,7 @@ const BuyerDashboard = () => {
                 </div>
             </div>
         );
+      }
       case 'Payment Track':
         return (
           <div className="space-y-6">

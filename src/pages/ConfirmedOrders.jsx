@@ -14,27 +14,32 @@ const ConfirmedOrders = () => {
     const [statusToast, setStatusToast] = useState({ show: false, type: 'success', text: '' });
     const [error, setError] = useState('');
 
-    useEffect(() => {
-        if (user) fetchConfirmedOrders();
-    }, [user]);
-
     const fetchConfirmedOrders = async () => {
-        setLoading(true);
         const { data, error } = await supabase
             .from('orders')
             .select('*, product:products(*)')
             .eq('buyer_id', user.id)
             .in('status', ['CONFIRMED', 'SHIPPED', 'PAID']);
-        
-        if (error) {
-            setError('Could not load your orders right now. Please try again.');
-            setOrders([]);
-        } else {
-            setError('');
-            setOrders(data || []);
-        }
+
+        if (!error) setOrders(data || []);
         setLoading(false);
     };
+
+    useEffect(() => {
+        if (!user) return;
+        let cancelled = false;
+        (async () => {
+            const { data, error } = await supabase
+                .from('orders')
+                .select('*, product:products(*)')
+                .eq('buyer_id', user.id)
+                .in('status', ['CONFIRMED', 'SHIPPED', 'PAID']);
+            if (cancelled) return;
+            if (!error) setOrders(data || []);
+            setLoading(false);
+        })();
+        return () => { cancelled = true; };
+    }, [user]);
 
     const handleConfirmDelivery = async (id) => {
         try {
