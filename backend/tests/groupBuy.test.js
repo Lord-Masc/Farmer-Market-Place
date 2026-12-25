@@ -422,6 +422,16 @@ describe('groupBuyService.negotiateAsGroup', () => {
       .rejects.toMatchObject({ status: 409, code: 'GROUP_THRESHOLD_NOT_MET' });
   });
 
+  test('a quintal group negotiates with the pooled total converted to kg', async () => {
+    const { db, service } = setup();
+    const group = db.group_buys.find((g) => g.id === 'gb1');
+    group.unit = 'quintal';
+    group.threshold_quantity = 5;
+    const { requirement } = await service.negotiateAsGroup('farmer1', 'gb1', { ...VALID_NEGOTIATE });
+    // Pooled 600 quintals must reach the kg-based requirement as 60000.
+    expect(requirement.quantity).toBe(60000);
+  });
+
   test('only the owner can negotiate', async () => {
     const { service } = setup();
     await expect(service.negotiateAsGroup('farmer2', 'gb1', { ...VALID_NEGOTIATE }))
