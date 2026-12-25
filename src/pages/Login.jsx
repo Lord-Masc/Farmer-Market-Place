@@ -188,7 +188,7 @@ const Login = () => {
               className="mt-1 accent-green-deep" 
             />
             <span className="text-xs text-gray-500 leading-normal">
-              I agree to the <a href="#" className="text-green-deep font-bold hover:underline">Terms of Service</a>
+              I agree to the <span className="text-green-deep font-bold">Terms of Service</span>
             </span>
           </div>
 

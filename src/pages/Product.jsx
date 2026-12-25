@@ -4,6 +4,7 @@ import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 import MandiPriceCard from '../components/MandiPriceCard';
 import { productService } from '../services/productService';
+import { PRODUCT_CATEGORIES } from '../utils/categories';
 
 const Products = () => {
   const [activeCategory, setActiveCategory] = useState('All');
@@ -15,9 +16,11 @@ const Products = () => {
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(null);
   const [totalCount, setTotalCount] = useState(null);
+  const [error, setError] = useState('');
+  const [retryCount, setRetryCount] = useState(0);
   const PAGE_SIZE = 12;
 
-  const categories = ['All', 'Vegetables', 'Fruits', 'Grains', 'Dairy', 'Organic'];
+  const categories = ['All', ...PRODUCT_CATEGORIES];
 
   // Debounce the search box so each keystroke does not fire a query.
   useEffect(() => {
@@ -26,8 +29,12 @@ const Products = () => {
   }, [searchInput]);
 
   useEffect(() => {
+    // Sequence guard: a slow earlier response must not overwrite the
+    // results of a newer search, category, sort or page change.
+    let cancelled = false;
     const fetchProducts = async () => {
       setLoading(true);
+      setError('');
       try {
         const result = await productService.searchProducts({
           search,
@@ -36,22 +43,27 @@ const Products = () => {
           page,
           pageSize: PAGE_SIZE,
         });
+        if (cancelled) return;
         setProducts(result.data || []);
         setTotalPages(result.totalPages);
         setTotalCount(result.count);
-      } catch (error) {
-        console.error("Error fetching products:", error.message);
-        // No fallback data: an empty catalogue is shown honestly.
+      } catch (fetchError) {
+        if (cancelled) return;
+        console.error("Error fetching products:", fetchError.message);
+        // A failed fetch is an error, not an empty catalogue: say so and
+        // offer a retry instead of "No products found".
+        setError('Could not load products right now. Check your connection and try again.');
         setProducts([]);
         setTotalPages(null);
         setTotalCount(null);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
     fetchProducts();
-  }, [activeCategory, search, sort, page]);
+    return () => { cancelled = true; };
+  }, [activeCategory, search, sort, page, retryCount]);
 
   const handleCategory = (cat) => {
     setActiveCategory(cat);
@@ -180,9 +192,23 @@ const Products = () => {
           </div>
         )}
 
-        {!loading && filteredProducts.length === 0 && (
+        {!loading && error && (
+          <div className="py-20 text-center" role="alert">
+            <span className="text-6xl mb-6 block" aria-hidden="true">⚠️</span>
+            <p className="text-gray-600 font-medium mb-6">{error}</p>
+            <button
+              type="button"
+              onClick={() => setRetryCount((count) => count + 1)}
+              className="px-6 py-3 bg-green-deep text-white rounded-full font-bold text-sm hover:bg-green-mid transition-all shadow-md"
+            >
+              Try again
+            </button>
+          </div>
+        )}
+
+        {!loading && !error && filteredProducts.length === 0 && (
           <div className="py-20 text-center">
-            <span className="text-6xl mb-6 block">🚫</span>
+            <span className="text-6xl mb-6 block" aria-hidden="true">🚫</span>
             <p className="text-gray-500 font-medium">No products found matching your search.</p>
           </div>
         )}
