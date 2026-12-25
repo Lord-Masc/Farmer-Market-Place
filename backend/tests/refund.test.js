@@ -197,7 +197,7 @@ describe('refund idempotency', () => {
 
   beforeEach(() => {
     jest.resetModules();
-    db = { orders: [], payments: [], refunds: [] };
+    db = { orders: [], payments: [], refunds: [], disputes: [] };
     rzp = makeRazorpayMock();
     mockOptions = { rpcAvailable: true, failLedgerUpdate: false };
     mockHolder.supabase = makeSupabaseMock(db, mockOptions);

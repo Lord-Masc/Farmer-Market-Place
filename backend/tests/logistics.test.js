@@ -34,7 +34,7 @@ process.env.RAZORPAY_KEY_SECRET = process.env.RAZORPAY_KEY_SECRET || 'test-secre
 const fs = require('fs');
 const path = require('path');
 
-const mockHolder = { supabase: null, lastSignedUrl: null, signedUrlBuckets: [] };
+const mockHolder = { supabase: null, lastSignedUrl: null, signedUrlBuckets: [], proofObjects: null };
 
 jest.mock('@supabase/supabase-js', () => ({
   createClient: () => mockHolder.supabase,
@@ -132,6 +132,19 @@ function makeSupabaseMock(db) {
           mockHolder.lastSignedUrl = url;
           return { data: { signedUrl: url }, error: null };
         }),
+        // proofObjects null = every proof exists; a test can set an
+        // explicit list of object names to model a missing upload.
+        list: jest.fn(async (folder, { search } = {}) => {
+          if (mockHolder.proofObjects === null) {
+            return { data: search ? [{ name: search }] : [], error: null };
+          }
+          return {
+            data: mockHolder.proofObjects
+              .filter((name) => !search || name.includes(search))
+              .map((name) => ({ name })),
+            error: null,
+          };
+        }),
       }),
     },
   };
@@ -172,6 +185,7 @@ function seedDb() {
     ],
     shipments: [],
     shipment_events: [],
+    disputes: [],
     verification_submissions: [],
     audit_log: [],
     group_buys: [
@@ -272,6 +286,33 @@ describe('transporterService', () => {
     expect(db.profiles.find((p) => p.id === 'newbie').role).toBe('transporter');
     expect(db.profiles.find((p) => p.id === 'newbie').verification_status).toBe('pending');
     expect(db.audit_log.some((r) => r.event === 'transporter.registered')).toBe(true);
+  });
+
+  test('admin cannot register as transporter and keeps admin role', async () => {
+    await expect(service.registerTransporter('admin1', {
+      vehicle_type: 'Truck', vehicle_number: 'UP81ZZ3333', service_areas: ['Mathura'], flat_rate_paise: 100,
+    })).rejects.toMatchObject({ status: 409, code: 'ROLE_NOT_ELIGIBLE' });
+    expect(db.profiles.find((p) => p.id === 'admin1').role).toBe('admin');
+    expect(db.transporters.some((t) => t.user_id === 'admin1')).toBe(false);
+  });
+
+  test('verified farmer registering keeps farmer role and verified status', async () => {
+    const out = await service.registerTransporter('farmer1', {
+      vehicle_type: 'Tractor', vehicle_number: 'UP81ZZ4444', service_areas: ['Mathura'],
+      flat_rate_paise: 100, document_path: 'verification-docs/farmer1-licence.jpg',
+    });
+    expect(out.transporter.verification_status).toBe('pending');
+    const profile = db.profiles.find((p) => p.id === 'farmer1');
+    expect(profile.role).toBe('farmer');
+    expect(profile.verification_status).toBe('verified');
+    expect(out.submission.document_path).toBe('verification-docs/farmer1-licence.jpg');
+  });
+
+  test('foreign document_path -> 422', async () => {
+    await expect(service.registerTransporter('newbie', {
+      vehicle_type: 'Truck', vehicle_number: 'UP81ZZ5555', service_areas: ['Mathura'],
+      flat_rate_paise: 100, document_path: 'verification-docs/farmer1-licence.jpg',
+    })).rejects.toMatchObject({ status: 422, code: 'VALIDATION_ERROR' });
   });
 
   test('second registration -> 409', async () => {
@@ -376,6 +417,31 @@ describe('logisticsService.bookShipment', () => {
       delivery_window_start: '2026-11-13T18:00:00.000Z', delivery_window_end: '2026-11-13T10:00:00.000Z',
     })).rejects.toMatchObject({ status: 422 });
   });
+
+  test('window end years away -> 422, nothing booked (deadline must not lock refunds)', async () => {
+    const start = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    await expect(service.bookShipment('farmer1', {
+      order_id: 'order1', transporter_id: 'tr1', price_paise: 5000,
+      delivery_window_start: start, delivery_window_end: '2099-01-01T00:00:00.000Z',
+    })).rejects.toMatchObject({ status: 422, code: 'VALIDATION_ERROR' });
+    expect(db.shipments).toHaveLength(0);
+    expect(db.orders.find((o) => o.id === 'order1').status).toBe('PAID');
+  });
+
+  test('window longer than 30 days -> 422; window inside 30 days books', async () => {
+    const day = 24 * 60 * 60 * 1000;
+    await expect(service.bookShipment('farmer1', {
+      order_id: 'order1', transporter_id: 'tr1', price_paise: 5000,
+      delivery_window_start: new Date(Date.now()).toISOString(),
+      delivery_window_end: new Date(Date.now() + 31 * day).toISOString(),
+    })).rejects.toMatchObject({ status: 422, code: 'VALIDATION_ERROR' });
+    const row = await service.bookShipment('farmer1', {
+      order_id: 'order1', transporter_id: 'tr1', price_paise: 5000,
+      delivery_window_start: new Date(Date.now()).toISOString(),
+      delivery_window_end: new Date(Date.now() + 29 * day).toISOString(),
+    });
+    expect(row.status).toBe('booked');
+  });
 });
 
 describe('escrow ship-order backward compat (Stage 0 endpoint, no transporter)', () => {
@@ -451,6 +517,20 @@ describe('logisticsService.updateShipmentStatus', () => {
       .rejects.toMatchObject({ status: 409, code: 'INVALID_TRANSITION' });
   });
 
+  test('cancel reverts order to PAID and the farmer can re-book', async () => {
+    await service.updateShipmentStatus('transporter2', shipmentId, { status: 'cancelled' });
+    expect(db.orders.find((o) => o.id === 'order1').status).toBe('PAID');
+    const rebooked = await service.bookShipment('farmer1', {
+      order_id: 'order1', transporter_id: 'tr1', price_paise: 5000, ...WINDOW,
+    });
+    expect(rebooked.status).toBe('booked');
+    expect(rebooked.id).toBe(shipmentId);
+    expect(db.orders.find((o) => o.id === 'order1').status).toBe('SHIPPED');
+    expect(db.shipments.filter((s) => s.order_id === 'order1')).toHaveLength(1);
+    expect(db.shipment_events.filter((e) => e.shipment_id === shipmentId).map((e) => e.status))
+      .toEqual(['booked', 'cancelled', 'booked']);
+  });
+
   test('farmer picked_up attempt -> 403; transporter cancel from in_transit -> 409', async () => {
     await expect(service.updateShipmentStatus('farmer1', shipmentId, { status: 'picked_up' }))
       .rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
@@ -497,6 +577,24 @@ describe('logisticsService.verifyOtp', () => {
       .rejects.toMatchObject({ status: 422, code: 'PROOF_REQUIRED' });
   });
 
+  test('another user proof path -> 422 even with the correct OTP, no attempt consumed', async () => {
+    await expect(service.verifyOtp('transporter2', shipmentId, { otp: realOtp, proof_photo_path: 'delivery-proofs/transporter1-abc.jpg' }))
+      .rejects.toMatchObject({ status: 422, code: 'PROOF_REQUIRED' });
+    expect(db.shipments.find((s) => s.id === shipmentId).otp_attempts).toBe(0);
+    expect(db.orders.find((o) => o.id === 'order1').status).toBe('SHIPPED');
+  });
+
+  test('nonexistent own proof object -> 422 even with the correct OTP', async () => {
+    mockHolder.proofObjects = [];
+    try {
+      await expect(service.verifyOtp('transporter2', shipmentId, { otp: realOtp, proof_photo_path: 'delivery-proofs/transporter2-ghost.jpg' }))
+        .rejects.toMatchObject({ status: 422, code: 'PROOF_REQUIRED' });
+    } finally {
+      mockHolder.proofObjects = null;
+    }
+    expect(db.orders.find((o) => o.id === 'order1').status).toBe('SHIPPED');
+  });
+
   test('wrong OTP -> 401 and increments attempts; correct OTP completes delivery AND releases payment', async () => {
     const wrong = await wrongOtpFor(service, shipmentId);
     await expect(service.verifyOtp('transporter2', shipmentId, { otp: wrong, proof_photo_path: 'delivery-proofs/transporter2-abc.jpg' }))
@@ -523,18 +621,32 @@ describe('logisticsService.verifyOtp', () => {
   test('5 wrong OTPs lock the shipment for 15 minutes (429 while locked)', async () => {
     const wrong = await wrongOtpFor(service, shipmentId);
     for (let i = 0; i < 5; i++) {
-      await expect(service.verifyOtp('transporter2', shipmentId, { otp: wrong, proof_photo_path: 'delivery-proofs/x.jpg' }))
+      await expect(service.verifyOtp('transporter2', shipmentId, { otp: wrong, proof_photo_path: 'delivery-proofs/transporter2-abc.jpg' }))
         .rejects.toMatchObject({ status: 401 });
     }
     const stored = db.shipments.find((s) => s.id === shipmentId);
     expect(stored.otp_attempts).toBe(5);
     expect(new Date(stored.otp_locked_until).getTime()).toBeGreaterThan(Date.now());
-    await expect(service.verifyOtp('transporter2', shipmentId, { otp: realOtp, proof_photo_path: 'delivery-proofs/x.jpg' }))
+    await expect(service.verifyOtp('transporter2', shipmentId, { otp: realOtp, proof_photo_path: 'delivery-proofs/transporter2-abc.jpg' }))
       .rejects.toMatchObject({ status: 429, code: 'OTP_LOCKED' });
   });
 
+  test('parallel wrong OTPs cannot bypass the lockout counter', async () => {
+    const wrong = await wrongOtpFor(service, shipmentId);
+    const results = await Promise.allSettled(
+      Array.from({ length: 10 }, () => service.verifyOtp(
+        'transporter2', shipmentId,
+        { otp: wrong, proof_photo_path: 'delivery-proofs/transporter2-abc.jpg' },
+      )),
+    );
+    expect(results.every((r) => r.status === 'rejected')).toBe(true);
+    const stored = db.shipments.find((s) => s.id === shipmentId);
+    expect(stored.otp_attempts).toBeGreaterThanOrEqual(5);
+    expect(new Date(stored.otp_locked_until).getTime()).toBeGreaterThan(Date.now());
+  });
+
   test('only the assigned transporter can verify (other transporter -> 403)', async () => {
-    await expect(service.verifyOtp('transporter1', shipmentId, { otp: realOtp, proof_photo_path: 'delivery-proofs/x.jpg' }))
+    await expect(service.verifyOtp('transporter1', shipmentId, { otp: realOtp, proof_photo_path: 'delivery-proofs/transporter2-abc.jpg' }))
       .rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
   });
 
@@ -622,13 +734,23 @@ describe('verificationService transporter sync (Stage 1 queue, no second flow)',
 
   test('approving a transporter submission also verifies the transporters row', async () => {
     db.verification_submissions.push({
-      id: 'sub-t3', farmer_id: 'transporter3', document_path: '', status: 'pending',
+      id: 'sub-t3', farmer_id: 'transporter3', document_path: 'verification-docs/transporter3-abc.jpg', status: 'pending',
       review_note: null, reviewed_by: null, reviewed_at: null, created_at: '2026-11-12T00:00:00.000Z',
     });
     const out = await verification.approveVerification('admin1', 'sub-t3');
     expect(out.status).toBe('approved');
     expect(db.transporters.find((t) => t.user_id === 'transporter3').verification_status).toBe('verified');
     expect(db.audit_log.some((r) => r.event === 'transporter.approved')).toBe(true);
+  });
+
+  test('empty document submission cannot be approved', async () => {
+    db.verification_submissions.push({
+      id: 'sub-empty', farmer_id: 'transporter3', document_path: '', status: 'pending',
+      review_note: null, reviewed_by: null, reviewed_at: null, created_at: '2026-11-12T00:00:00.000Z',
+    });
+    await expect(verification.approveVerification('admin1', 'sub-empty'))
+      .rejects.toMatchObject({ status: 422, code: 'VALIDATION_ERROR' });
+    expect(db.transporters.find((t) => t.user_id === 'transporter3').verification_status).toBe('pending');
   });
 
   test('rejecting a transporter submission also rejects the transporters row', async () => {

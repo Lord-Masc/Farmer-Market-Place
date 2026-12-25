@@ -66,6 +66,7 @@ describe('markOrderAsCompleted payment release', () => {
     db = {
       orders: [{ id: 'order-1', buyer_id: 'buyer-1', farmer_id: 'farmer-1', status: 'PAID', total_price: 499 }],
       payments: [{ id: 'pay-1', order_id: 'order-1', status: 'HELD', amount: 499, razorpay_payment_id: 'pay_rzp_1' }],
+      disputes: [],
     };
     loadService();
   });
@@ -81,6 +82,18 @@ describe('markOrderAsCompleted payment release', () => {
     const result = await service.markOrderAsCompleted('order-1', 'buyer-1');
     expect(db.orders[0].completed_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
     expect(result.completed_at).toBe(db.orders[0].completed_at);
+  });
+
+  test('open dispute blocks completion and release; resolved dispute does not', async () => {
+    db.disputes.push({ id: 'd1', order_id: 'order-1', status: 'under_review' });
+    await expect(service.markOrderAsCompleted('order-1', 'buyer-1'))
+      .rejects.toMatchObject({ code: 'DISPUTE_OPEN', status: 409 });
+    expect(db.orders[0].status).toBe('PAID');
+    expect(db.payments[0].status).toBe('HELD');
+    db.disputes[0].status = 'resolved';
+    const result = await service.markOrderAsCompleted('order-1', 'buyer-1');
+    expect(result.status).toBe('COMPLETED');
+    expect(db.payments[0].status).toBe('RELEASED');
   });
 
   test('payment-update error rolls the order back to PAID (audit H2)', async () => {
