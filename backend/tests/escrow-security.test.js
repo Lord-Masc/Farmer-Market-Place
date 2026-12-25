@@ -398,6 +398,52 @@ describe('escrow security', () => {
     expect(db.orders[0].status).toBe('PAID');
   });
 
+  // --- quintal pricing basis ---------------------------------------------
+  // Canonical listing: quantity kg, user_price rupees per kg. A farmer
+  // listing 10 quintal at Rs 2500/quintal is stored 1000 kg at Rs 25/kg.
+  test('quintal order on canonical listing prices and stock-checks in kg', async () => {
+    db.products.push({ id: 'prod_q', farmer_id: 'farmer_1', user_price: 25, quantity: 1000, unit: 'kg' });
+    const order = await service.createMarketplaceOrder('buyer_1', {
+      product_id: 'prod_q', quantity: 1, unit: 'quintal',
+      delivery_address: 'Mathura', buyer_phone: '9999999999',
+    });
+    expect(order.total_price).toBe(2500);
+    expect(order.price_at_order).toBe(25);
+    expect(order.unit_at_order).toBe('quintal');
+
+    const full = await service.createMarketplaceOrder('buyer_1', {
+      product_id: 'prod_q', quantity: 10, unit: 'quintal',
+      delivery_address: 'Mathura', buyer_phone: '9999999999',
+    });
+    expect(full.total_price).toBe(25000);
+
+    await expect(service.createMarketplaceOrder('buyer_1', {
+      product_id: 'prod_q', quantity: 11, unit: 'quintal',
+      delivery_address: 'Mathura', buyer_phone: '9999999999',
+    })).rejects.toMatchObject({ status: 409, code: 'INSUFFICIENT_STOCK' });
+  });
+
+  test('legacy quintal listing is refused instead of mispriced 100x', async () => {
+    db.products.push({ id: 'prod_legacy', farmer_id: 'farmer_1', user_price: 2500, quantity: 10, unit: 'quintal' });
+    await expect(service.createMarketplaceOrder('buyer_1', {
+      product_id: 'prod_legacy', quantity: 1, unit: 'quintal',
+      delivery_address: 'Mathura', buyer_phone: '9999999999',
+    })).rejects.toMatchObject({ status: 409, code: 'LISTING_UNIT_LEGACY' });
+    await expect(service.createMarketplaceOrder('buyer_1', {
+      product_id: 'prod_legacy', quantity: 10, unit: 'kg',
+      delivery_address: 'Mathura', buyer_phone: '9999999999',
+    })).rejects.toMatchObject({ status: 409, code: 'LISTING_UNIT_LEGACY' });
+    expect(db.orders).toHaveLength(0);
+  });
+
+  test('kg order total is unchanged', async () => {
+    const order = await service.createMarketplaceOrder('buyer_1', {
+      product_id: 'prod_1', quantity: 2, unit: 'kg',
+      delivery_address: 'Mathura', buyer_phone: '9999999999',
+    });
+    expect(order.total_price).toBe(998);
+  });
+
   // --- manual refund eligibility -------------------------------------------
   test('markRefundPending: buyer-only; SHIPPED needs a past deadline; PAID is fine', async () => {
     const paid = seedOrder({ status: 'PAID' });

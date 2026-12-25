@@ -124,7 +124,7 @@ const Requirements = () => {
                   <input id="crop" required className="w-full bg-cream rounded-xl p-4 mt-1" placeholder="Wheat..." value={form.crop} onChange={(e) => setForm({ ...form, crop: e.target.value })} />
                 </div>
                 <div>
-                  <label className="text-xs font-bold uppercase text-gray-600" htmlFor="quantity">Quantity</label>
+                  <label className="text-xs font-bold uppercase text-gray-600" htmlFor="quantity">Quantity (kg)</label>
                   <input id="quantity" required type="number" min="0.01" step="0.01" className="w-full bg-cream rounded-xl p-4 mt-1" placeholder="100" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} />
                 </div>
                 <div>
@@ -132,8 +132,8 @@ const Requirements = () => {
                   <input id="quality" required className="w-full bg-cream rounded-xl p-4 mt-1" placeholder="Grade A" value={form.quality} onChange={(e) => setForm({ ...form, quality: e.target.value })} />
                 </div>
                 <div>
-                  <label className="text-xs font-bold uppercase text-gray-600" htmlFor="target-price">Target price (₹)</label>
-                  <input id="target-price" required type="number" min="0.01" step="0.01" className="w-full bg-cream rounded-xl p-4 mt-1" placeholder="2500" value={form.targetPrice} onChange={(e) => setForm({ ...form, targetPrice: e.target.value })} />
+                  <label className="text-xs font-bold uppercase text-gray-600" htmlFor="target-price">Target price (₹ per kg)</label>
+                  <input id="target-price" required type="number" min="0.01" step="0.01" className="w-full bg-cream rounded-xl p-4 mt-1" placeholder="25" value={form.targetPrice} onChange={(e) => setForm({ ...form, targetPrice: e.target.value })} />
                 </div>
                 <div>
                   <label className="text-xs font-bold uppercase text-gray-600" htmlFor="delivery-window-start">Delivery window start</label>
