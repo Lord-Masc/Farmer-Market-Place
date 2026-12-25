@@ -66,7 +66,7 @@ const PendingOrders = () => {
                                     <td className="p-6">
                                         <div className="flex items-center gap-4">
                                             <div className="w-12 h-12 rounded-xl overflow-hidden bg-cream border border-cream-dark">
-                                                <img src={order.product?.image_url_1} className="w-full h-full object-cover" />
+                                                <img src={order.product?.image_url_1} alt={order.product?.name || 'Ordered product'} className="w-full h-full object-cover" />
                                             </div>
                                             <div>
                                                 <p className="text-sm font-bold text-green-deep">{order.product?.name}</p>

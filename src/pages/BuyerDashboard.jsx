@@ -7,6 +7,7 @@ import OfflineOrderStatus from '../components/OfflineOrderStatus';
 import { saveOfflineOrders } from '../services/offlineOrders';
 import { validateImageFile } from '../utils/fileValidation';
 import { ensureGoogleMaps } from '../utils/loadGoogleMaps';
+import { PRODUCT_CATEGORIES } from '../utils/categories';
 
 const BuyerDashboard = () => {
   const { user, signOut } = useAuth();
@@ -584,7 +585,7 @@ const BuyerDashboard = () => {
                         {products.slice(0, 4).map(p => (
                             <div key={p.id} className="flex items-center justify-between p-4 bg-green-fresh/5 rounded-2xl border border-green-fresh/10">
                                 <div className="flex items-center gap-4">
-                                    <img src={p.image_url_1} className="w-12 h-12 rounded-xl object-cover border border-green-fresh/10" />
+                                    <img src={p.image_url_1} alt={p.name || 'Product'} className="w-12 h-12 rounded-xl object-cover border border-green-fresh/10" />
                                     <div>
                                         <p className="text-sm font-bold text-green-deep">{p.name}</p>
                                         <p className="text-[9px] text-green-mid uppercase font-black tracking-widest leading-none">Harvest by {p.farmer?.first_name || 'Agro Farmer'}</p>
@@ -627,10 +628,9 @@ const BuyerDashboard = () => {
                             onChange={e => setSelectedCategory(e.target.value)}
                         >
                             <option>All</option>
-                            <option>Vegetables</option>
-                            <option>Fruits</option>
-                            <option>Grains</option>
-                            <option>Pulses</option>
+                            {PRODUCT_CATEGORIES.map((category) => (
+                                <option key={category}>{category}</option>
+                            ))}
                         </select>
                     </div>
                 </div>
@@ -731,7 +731,7 @@ const BuyerDashboard = () => {
                                         <td className="p-6">
                                             <div className="flex items-center gap-3">
                                                 <div className="w-12 h-12 bg-cream rounded-xl p-1 overflow-hidden border border-cream-dark shrink-0">
-                                                    <img src={order.product?.image_url_1} className="w-full h-full object-cover" />
+                                                    <img src={order.product?.image_url_1} alt={order.product?.name || 'Ordered product'} className="w-full h-full object-cover" />
                                                 </div>
                                                 <div className="min-w-[120px]">
                                                     <p className="text-sm font-black text-green-deep">{order.product?.name}</p>
@@ -844,7 +844,7 @@ const BuyerDashboard = () => {
                     <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
                       <div className="flex items-center gap-5">
                         <div className="w-16 h-16 bg-cream rounded-2xl p-1 overflow-hidden shrink-0 border border-cream-dark">
-                          <img src={order.product?.image_url_1} className="w-full h-full object-cover" />
+                          <img src={order.product?.image_url_1} alt={order.product?.name || 'Ordered product'} className="w-full h-full object-cover" />
                         </div>
                         <div>
                           <h4 className="text-lg font-black text-green-deep">{order.product?.name}</h4>
@@ -913,7 +913,7 @@ const BuyerDashboard = () => {
                     <div className="relative group mb-6">
                         <div className="w-32 h-32 rounded-full bg-cream border-4 border-amber ring-4 ring-amber/10 flex items-center justify-center overflow-hidden shadow-2xl transition-all group-hover:scale-105">
                              {profile?.photo_url ? (
-                                 <img src={profile.photo_url} className="w-full h-full object-cover" />
+                                 <img src={profile.photo_url} alt="Your profile photo" className="w-full h-full object-cover" />
                              ) : (
                                  <span className="text-4xl font-black text-green-deep opacity-20">{profile?.first_name?.charAt(0)}</span>
                              )}
@@ -1023,7 +1023,7 @@ const BuyerDashboard = () => {
                 className="bg-white/10 p-4 rounded-[24px] border border-white/10 flex items-center gap-3 hover:bg-white/20 transition-all cursor-pointer group"
             >
                 <div className="w-10 h-10 rounded-full bg-white flex items-center justify-center text-green-deep font-black shadow-sm overflow-hidden border-2 border-white group-hover:scale-110 transition-transform">
-                    {profile?.photo_url ? <img src={profile.photo_url} className="w-full h-full object-cover" /> : profile?.first_name?.substring(0,1)}
+                    {profile?.photo_url ? <img src={profile.photo_url} alt="Your profile photo" className="w-full h-full object-cover" /> : profile?.first_name?.substring(0,1)}
                 </div>
                 <div className="overflow-hidden">
                     <p className="text-xs font-black truncate">{profile?.first_name} {profile?.last_name}</p>
@@ -1048,7 +1048,7 @@ const BuyerDashboard = () => {
             <div className="flex items-center gap-6">
                  {/* Dashboard Photo Circle */}
                  <div className="w-16 h-16 rounded-full bg-white border-2 border-amber shadow-lg overflow-hidden flex items-center justify-center text-green-deep font-black group transition-all hover:scale-105">
-                     {profile?.photo_url ? <img src={profile.photo_url} className="w-full h-full object-cover" /> : profile?.first_name?.charAt(0)}
+                     {profile?.photo_url ? <img src={profile.photo_url} alt="Your profile photo" className="w-full h-full object-cover" /> : profile?.first_name?.charAt(0)}
                  </div>
                  <div>
                     <div className="flex items-center gap-2 mb-1">
