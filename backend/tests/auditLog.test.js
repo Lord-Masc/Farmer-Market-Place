@@ -114,6 +114,7 @@ function seedDb() {
     // exists for the submission's user.
     transporters: [],
     audit_log: [],
+    disputes: [],
   };
 }
 

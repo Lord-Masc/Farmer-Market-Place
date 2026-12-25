@@ -131,3 +131,9 @@
 - Checks: backend tests + frontend build run 2026-12-20 (results in PR body); secret scan clean. NOT verified live: Maps with a real key (none configured — key + domain restriction are Rishabh's Google Cloud step), live bucket/policy state in Supabase dashboard (project-owner step), live order flow (Rishabh's smoke test, test card only).
 - Remaining: merge is Lord-Masc's/Rishabh's; live page copy updates only when the merged main deploys. Pilot execution and Razorpay Route/KYC remain open (see ROADMAP/PILOT).
 - Next action: review + merge the PR, confirm the live meta description no longer says "escrow" after deploy, then Rishabh's steps above.
+## Logistics guards fix cluster (2026-12-25, branch `fix/logistics-guards`)
+- Done: delivery window capped at 30 days so a far future deadline cannot lock buyer refunds. Failed OTP attempts counted with a gated conditional update so parallel guesses cannot bypass lockout. Delivery proof must be the caller own upload and exist in storage. Cancelled shipment reverts order to PAID and can be rebooked on the same row with a fresh OTP. Transporter registration refuses admin accounts and never strips farmer role or verified status. Empty document submissions cannot be approved. Open dispute blocks order completion and auto refund until resolved.
+- Changed: backend services logistics transporter verification escrow plus backend tests. No dependency, no migration, no schema change, no frontend change.
+- Checks: backend tests 599 of 599 across 30 suites run 2026-12-25. Secret scan and diff check recorded in the PR report. Not verified live.
+- Remaining: merge and deploy are maintainer steps. Transporter document upload in the frontend still needs wiring so new transporters can attach document_path at registration.
+- Next action: review and merge, then wire the transporter document upload in the frontend.

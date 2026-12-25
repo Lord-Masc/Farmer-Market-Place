@@ -140,6 +140,13 @@ async function approveVerification(adminId, submissionId) {
   if (submission.status !== 'pending') {
     throw new AppError(409, 'VERIFICATION_NOT_PENDING', 'Only a pending verification can be approved.');
   }
+  // No document, no approval: an empty or foreign document_path (e.g. a
+  // transporter registration filed without an upload) is not identity
+  // evidence, however the vehicle details look.
+  if (typeof submission.document_path !== 'string'
+    || !submission.document_path.startsWith(`${DOCUMENT_BUCKET}/${submission.farmer_id}-`)) {
+    throw new AppError(422, 'VALIDATION_ERROR', 'This submission has no verification document to approve.');
+  }
   const now = new Date().toISOString();
   const { data: updated, error } = await supabaseAdmin
     .from('verification_submissions')

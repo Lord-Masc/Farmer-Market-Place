@@ -146,7 +146,7 @@ describe('escrow security', () => {
 
   beforeEach(() => {
     jest.resetModules();
-    db = { orders: [], payments: [], refunds: [], products: [], profiles: [] };
+    db = { orders: [], payments: [], refunds: [], products: [], profiles: [], disputes: [] };
     rzp = makeRazorpayMock();
     mockHolder.supabase = makeSupabaseMock(db);
     mockHolder.razorpay = rzp;
