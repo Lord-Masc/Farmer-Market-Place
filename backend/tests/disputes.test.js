@@ -15,8 +15,8 @@
  * - POST /api/admin/disputes/:id/status { status } -> 200. Forward-only.
  * - POST /api/admin/disputes/:id/resolve { outcome, amount_paise?, note }
  *   -> 200. Refund reuses the Stage 0 idempotent refund path; partial
- *   refunds the given paise; replacement creates an order with NO payment
- *   row; rejected needs a note.
+ *   refunds the given paise; replacement is refused 409 (audit B6: it
+ *   created a second payable order); rejected needs a note.
  * - GET /api/disputes/stats -> real aggregates only; NULL rates when
  *   there is nothing to compute.
  * - POST /api/admin/disputes/check-sla -> { checked, escalated }.
@@ -508,16 +508,17 @@ describe('disputeService.resolveDispute', () => {
     expect(mockHolder.razorpay.payments.refund).not.toHaveBeenCalled();
   });
 
-  test('replacement creates a new order row and NO payment row', async () => {
+  test('replacement is refused 409 and creates no payable order (audit B6)', async () => {
     const d = await service.fileDispute('buyer1', { order_id: 'order1', category: 'quality', description: 'damp' });
+    const ordersBefore = db.orders.length;
     const paymentsBefore = db.payments.length;
-    const out = await service.resolveDispute('admin1', d.id, { outcome: 'replacement', note: 'Sending a fresh lot.' });
-    expect(out.dispute.status).toBe('resolved');
-    expect(out.dispute.resolution).toBe('replacement');
-    expect(out.dispute.replacement_order_id).toBeTruthy();
-    const replacement = db.orders.find((o) => o.id === out.dispute.replacement_order_id);
-    expect(replacement).toMatchObject({ buyer_id: 'buyer1', farmer_id: 'farmer1', product_id: 'prod1', quantity: 1, status: 'PENDING' });
+    await expect(service.resolveDispute('admin1', d.id, { outcome: 'replacement', note: 'Sending a fresh lot.' }))
+      .rejects.toMatchObject({ status: 409, code: 'REPLACEMENT_NOT_SUPPORTED' });
+    // No second order the buyer could be charged for, no money moved,
+    // and the dispute stays open for a refund resolution.
+    expect(db.orders).toHaveLength(ordersBefore);
     expect(db.payments).toHaveLength(paymentsBefore);
+    expect(db.disputes.find((row) => row.id === d.id).status).not.toBe('resolved');
     expect(mockHolder.razorpay.orders.create).not.toHaveBeenCalled();
     expect(mockHolder.razorpay.payments.refund).not.toHaveBeenCalled();
   });

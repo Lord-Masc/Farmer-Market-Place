@@ -34,6 +34,60 @@ const getSingle = (data) => (data && data.length > 0 ? data[0] : null);
 // rows with no payment have no money to refund.
 const NULL_DEADLINE_GRACE_DAYS = 7;
 
+// Unpaid CONFIRMED expiry (audit B2): stock is reserved at confirm, so
+// a buyer who never pays would lock the farmer's listing forever.
+// 48 hours from confirmation is the payment window; past it the hourly
+// job cancels the order and restores the stock. Long enough that the
+// webhook + 30-minute reconciler always get to record a real capture
+// first (the job also skips orders with a payments row or a captured
+// gateway payment), short enough that a listing is not held hostage.
+const UNPAID_CONFIRMED_EXPIRY_HOURS = 48;
+
+// Stale refund claim (audit B4): a refund claim
+// (REFUND_PENDING -> REFUND_PROCESSING) normally finishes in seconds.
+// A claim older than this means the process died mid-refund; the
+// sweeper in reconcileRefunds recovers it. The ledger + gateway-refund
+// listing make reprocessing safe, so this only needs to be comfortably
+// longer than a slow gateway call, not exact.
+const REFUND_CLAIM_STALE_MINUTES = 30;
+
+// True when an RPC/column from the 20261225 migration is not applied
+// yet. The backend must keep working pre-migration (refunds complete,
+// jobs skip the new steps) instead of breaking money paths because a
+// human has not run the SQL yet — same pattern as the
+// claim_pending_refunds fallback in autoRefundJob.
+function isMissingSchemaError(error) {
+    if (!error) return false;
+    if (error.code === 'PGRST202' || error.code === '42883' || error.code === '42703') return true;
+    return /could not find the function|does not exist|unknown function/i.test(String(error.message || ''));
+}
+
+// Restore an order's reserved stock exactly once (audit B1). The RPC
+// (20261225_stock_restore.sql) locks the order row and claims via
+// stock_restored_at, so replays and concurrent completions restore at
+// most once. Returns true only for the call that restored. A missing
+// RPC (migration not applied) is logged loudly and reported as
+// not-restored: the refund/cancel that triggered this must not fail
+// because the SQL has not run yet, and the hourly sweeper restores
+// the order once the migration lands. Any other RPC error throws so
+// the caller can route the order to reconciliation instead of
+// silently losing the stock.
+async function restoreOrderStock(order_id) {
+    if (typeof supabase.rpc !== 'function') {
+        console.error(`restore_order_stock unavailable: stock for order ${order_id} not restored yet`);
+        return false;
+    }
+    const { data, error } = await supabase.rpc('restore_order_stock', { p_order_id: order_id });
+    if (error) {
+        if (isMissingSchemaError(error)) {
+            console.error(`restore_order_stock unavailable (migration 20261225 not applied?): stock for order ${order_id} not restored yet`);
+            return false;
+        }
+        throw error;
+    }
+    return data === true;
+}
+
 // Helper: Retry logic for API calls (exponential backoff — delay doubles each attempt).
 // Only transient failures are retried: network errors (no statusCode) and
 // 5xx gateway failures. A 4xx means the request itself is wrong — retrying
@@ -688,6 +742,18 @@ async function completeRefundStatuses(order_id, gatewayRefundId, message) {
     if (payErr) {
         throw Object.assign(new Error('Refund Failed: ' + payErr.message), { postGateway: true, gateway_refund_id: gatewayRefundId });
     }
+    // Give the reserved stock back to the listing (audit B1). This is
+    // the single completion point for every full-refund path (manual,
+    // cron, reconciler), and the RPC restores exactly once, so a
+    // replayed completion cannot double-restore. A restore failure is
+    // post-gateway: the order goes to REFUND_RECONCILE and the
+    // reconciler retries completion (and the restore) instead of the
+    // stock being silently lost.
+    try {
+        await restoreOrderStock(order_id);
+    } catch (restoreErr) {
+        throw Object.assign(new Error('Refund Failed: stock restore failed: ' + restoreErr.message), { postGateway: true, gateway_refund_id: gatewayRefundId });
+    }
     // The single completion point for every refund path (manual, cron,
     // reconciler) — actor is null: the initiator is not known here, and
     // the gateway refund id is the traceable handle.
@@ -941,6 +1007,17 @@ exports.refundOrder = async (order_id) => {
         .select('*');
     if (claimError) throw new Error('Refund Failed: ' + claimError.message);
     const order = getSingle(claimed);
+    if (order) {
+        // Stamp the claim so the stale-claim sweeper can age it
+        // (audit B4). Best-effort like setRefundRetryState: the column
+        // arrives with migration 20261225, and a failed stamp must
+        // never block the refund itself. The cron claim path stamps
+        // inside claim_pending_refunds instead.
+        await supabase.from('orders')
+            .update({ refund_claimed_at: new Date().toISOString() })
+            .eq('id', order_id).eq('status', 'REFUND_PROCESSING')
+            .then(() => {}, () => {});
+    }
     if (!order) {
         const current = await fetchOrder(order_id);
         if (current.status === 'REFUNDED') {
@@ -1046,12 +1123,184 @@ exports.refundPartialOrder = async (order_id, amountPaise) => {
     }
 };
 
+// 5d. Recover refund claims stranded by a crash (audit B4). A claim
+// older than REFUND_CLAIM_STALE_MINUTES (or with no claim stamp —
+// claimed before migration 20261225, or the best-effort stamp failed)
+// is not being processed by anyone. Recovery never double-refunds:
+//   - ledger row already has a gateway refund id -> the money moved;
+//     hand the order to REFUND_RECONCILE, whose reconciler completes
+//     the ledger/statuses without calling the gateway again.
+//   - no gateway id on the ledger -> release the claim back to
+//     REFUND_PENDING and reprocess immediately; processClaimedRefund
+//     lists gateway refunds before refunding, so even a crash after
+//     the gateway call but before the ledger write reuses that refund.
+// Every transition is gated on the row still being REFUND_PROCESSING
+// with the same claim stamp, so a live processor that finishes first
+// is never disturbed. Never throws: a sweeper failure must not block
+// the reconciler behind it.
+exports.sweepStaleRefundClaims = async () => {
+    let recovered = 0;
+    try {
+        const cutoff = new Date(Date.now() - REFUND_CLAIM_STALE_MINUTES * 60 * 1000).toISOString();
+        const { data: stale, error } = await supabase
+            .from('orders').select('*').eq('status', 'REFUND_PROCESSING')
+            .or(`refund_claimed_at.is.null,refund_claimed_at.lt.${cutoff}`)
+            .limit(50);
+        if (error) {
+            if (!isMissingSchemaError(error)) console.error('Stale refund claim sweep failed:', error.message);
+            return 0;
+        }
+        for (const order of stale || []) {
+            try {
+                const { data: ledgerRows, error: ledgerErr } = await supabase
+                    .from('refunds').select('*').eq('order_id', order.id);
+                if (ledgerErr) throw ledgerErr;
+                const ledger = getSingle(ledgerRows);
+                // Gate on the exact claim stamp we read: if the claim
+                // was released and re-claimed since, this update is a
+                // no-op and the fresh claim keeps processing.
+                let gate = supabase.from('orders')
+                    .update(ledger && ledger.gateway_refund_id
+                        ? { status: 'REFUND_RECONCILE' }
+                        : { status: 'REFUND_PENDING', refund_claimed_at: null })
+                    .eq('id', order.id).eq('status', 'REFUND_PROCESSING');
+                gate = order.refund_claimed_at
+                    ? gate.eq('refund_claimed_at', order.refund_claimed_at)
+                    : gate.is('refund_claimed_at', null);
+                const { data: moved, error: moveErr } = await gate.select('*');
+                if (moveErr) throw moveErr;
+                if (!moved || moved.length === 0) continue;
+                recovered += 1;
+                console.warn(`Recovered stale refund claim for order ${order.id} -> ${ledger && ledger.gateway_refund_id ? 'REFUND_RECONCILE' : 'REFUND_PENDING'}`);
+                if (!(ledger && ledger.gateway_refund_id)) {
+                    // Reprocess now instead of waiting for the next
+                    // hourly auto-refund run; refundOrder re-claims
+                    // atomically, so a concurrent run cannot double it.
+                    const res = await exports.refundOrder(order.id);
+                    console.log(`Stale refund claim ${order.id} reprocessed: ${res.message}`);
+                }
+            } catch (err) {
+                console.error(`Stale refund claim recovery failed for order ${order.id}:`, err.message);
+            }
+        }
+    } catch (err) {
+        console.error('Stale refund claim sweep error:', err.message);
+    }
+    return recovered;
+};
+
+// 5e. Restore stock for terminal orders the completion path missed
+// (audit B1 backstop): a crash between the REFUNDED/CANCELLED flip
+// and the restore RPC, or orders refunded before migration 20261225
+// was applied. The RPC claims via stock_restored_at, so this sweep
+// and the completion path together still restore exactly once.
+// Never throws.
+exports.sweepUnrestoredStock = async () => {
+    let restored = 0;
+    try {
+        const { data: pending, error } = await supabase
+            .from('orders').select('id')
+            .in('status', ['REFUNDED', 'CANCELLED'])
+            .is('stock_restored_at', null)
+            .limit(50);
+        if (error) {
+            if (!isMissingSchemaError(error)) console.error('Unrestored stock sweep failed:', error.message);
+            return 0;
+        }
+        for (const row of pending || []) {
+            try {
+                if (await restoreOrderStock(row.id)) restored += 1;
+            } catch (err) {
+                console.error(`Stock restore sweep failed for order ${row.id}:`, err.message);
+            }
+        }
+    } catch (err) {
+        console.error('Unrestored stock sweep error:', err.message);
+    }
+    return restored;
+};
+
+// 5f. Expire unpaid CONFIRMED orders and release their stock
+// (audit B2). An order still CONFIRMED (farmer approved, stock
+// reserved, buyer never paid) past UNPAID_CONFIRMED_EXPIRY_HOURS from
+// confirmation is cancelled and its stock restored. Safety guards,
+// in order: an order with a payments row is never expired (money was
+// recorded; the refund/reconcile paths own it), and an order whose
+// gateway checkout already captured is never expired (the webhook /
+// reconciler will mark it PAID — cancelling would strand captured
+// money with no refund path). A gateway lookup failure skips the
+// order this run rather than guessing. The cancel itself is gated
+// CONFIRMED -> CANCELLED, so a payment landing mid-sweep wins.
+// Rows confirmed before migration 20261225 have no confirmed_at and
+// age from created_at. Never throws.
+exports.expireUnpaidConfirmedOrders = async () => {
+    let expired = 0;
+    try {
+        const cutoff = new Date(Date.now() - UNPAID_CONFIRMED_EXPIRY_HOURS * 60 * 60 * 1000).toISOString();
+        const { data: stamped, error: stampedErr } = await supabase
+            .from('orders').select('*').eq('status', 'CONFIRMED')
+            .lt('confirmed_at', cutoff).limit(50);
+        if (stampedErr) {
+            // Pre-migration there is no confirmed_at to age from, and
+            // ageing by created_at alone could cancel an order the
+            // farmer confirmed minutes ago. Skip until the SQL lands.
+            if (!isMissingSchemaError(stampedErr)) console.error('Unpaid confirmed expiry failed:', stampedErr.message);
+            return 0;
+        }
+        const { data: legacy, error: legacyErr } = await supabase
+            .from('orders').select('*').eq('status', 'CONFIRMED')
+            .is('confirmed_at', null).lt('created_at', cutoff).limit(50);
+        if (legacyErr) throw legacyErr;
+        const byId = new Map();
+        for (const row of [...(stamped || []), ...(legacy || [])]) byId.set(row.id, row);
+        for (const order of byId.values()) {
+            try {
+                const { data: payRows, error: payErr } = await supabase
+                    .from('payments').select('id').eq('order_id', order.id).limit(1);
+                if (payErr) throw payErr;
+                if (payRows && payRows.length > 0) continue;
+                if (order.razorpay_order_id) {
+                    let captured = null;
+                    try {
+                        const { items = [] } = await razorpay.orders.fetchPayments(order.razorpay_order_id);
+                        captured = items.find((item) => item.status === 'captured') || null;
+                    } catch (gatewayErr) {
+                        console.warn(`Unpaid expiry skipped order ${order.id}: gateway lookup failed: ${gatewayErr.message}`);
+                        continue;
+                    }
+                    if (captured) continue;
+                }
+                const { data: cancelled, error: cancelErr } = await supabase
+                    .from('orders').update({ status: 'CANCELLED' })
+                    .eq('id', order.id).eq('status', 'CONFIRMED').select('*');
+                if (cancelErr) throw cancelErr;
+                if (!cancelled || cancelled.length === 0) continue;
+                expired += 1;
+                await restoreOrderStock(order.id).catch((err) => {
+                    console.error(`Stock restore after expiry failed for order ${order.id}:`, err.message);
+                });
+                await logAudit(null, 'order.cancelled', { order_id: order.id, reason: 'unpaid_confirmed_expired' });
+                console.log(`Expired unpaid confirmed order ${order.id}; stock released`);
+            } catch (err) {
+                console.error(`Unpaid confirmed expiry failed for order ${order.id}:`, err.message);
+            }
+        }
+    } catch (err) {
+        console.error('Unpaid confirmed expiry error:', err.message);
+    }
+    return expired;
+};
+
 // 5b. Reconcile orders stuck in REFUND_RECONCILE: the gateway refund
 // succeeded but a later write failed. Re-read the gateway refund (from the
 // ledger row, or by listing the payment's refunds) and complete the ledger +
 // statuses. Never calls the gateway refund again.
 exports.reconcileRefunds = async () => {
     try {
+        // Recover crashed refund claims first (audit B4): claims with
+        // a gateway refund id land in REFUND_RECONCILE and are then
+        // completed by the scan below in the same run.
+        await exports.sweepStaleRefundClaims();
         const { data: stuck, error } = await supabase
             .from('orders').select('*').eq('status', 'REFUND_RECONCILE').limit(50);
         if (error) throw error;
@@ -1121,6 +1370,14 @@ async function reconcileOneRefund(order) {
 // 6. Auto Refund Job (cron-safe: overlapping runs cannot refund the same order twice)
 exports.autoRefundJob = async () => {
     try {
+        // Stock lifecycle housekeeping on the same hourly cron
+        // (audits B1/B2): release stock locked by unpaid CONFIRMED
+        // orders, and restore any terminal order the refund
+        // completion path missed. Both are best-effort and never
+        // block the refund steps below.
+        await exports.expireUnpaidConfirmedOrders();
+        await exports.sweepUnrestoredStock();
+
         const now = new Date().toISOString();
 
         // Step 1: Move past-deadline refundable orders into the refund queue.

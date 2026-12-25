@@ -45,7 +45,7 @@ Everything below is merged into `main`. Merged is not the same as deployed: the 
 
 - **Marketplace** — product listings with search by name, category filter, price sort and pagination (`/products`, 12 per page, server-side via PostgREST).
 - **Order flow** — farmer approves the order, stock is reserved atomically, the buyer pays through Razorpay, the payment is verified server-side, the farmer ships (transporter booking), and the buyer's delivery OTP confirmation completes the order. Payment states such as `HELD`/`RELEASED` are internal order statuses, not a farmer payout (see [Payment and payout limitation](#payment-and-payout-limitation)).
-- **Auto-refund** — an hourly job refunds expired/unconfirmed orders, exactly once per order (see [Refund safety](#refund-safety)).
+- **Auto-refund** — an hourly job refunds expired/unconfirmed orders, exactly once per order (see [Refund safety](#refund-safety)). The same job cancels unpaid farmer-approved orders after a 48-hour payment window and returns their reserved stock to the listing; a completed refund also restores the reserved stock exactly once.
 - **Trust & verification** — farmer identity verification, crop passports, dispute handling, and Supabase Auth + Row Level Security throughout.
 - **Negotiation & group buying** — buyers can negotiate, and group buys pool demand across buyers.
 - **FairPrice** — mandi price sync with net-earnings estimates; admins edit the cost assumptions at `/admin/cost-params` (saving versions the row, never overwrites).
@@ -59,6 +59,7 @@ Shipped code with a pending switch — details in [docs/ROADMAP.md](docs/ROADMAP
 
 - **FairPrice price-alert notifications** — the `price_alert` event type needs migration `supabase/migrations/20261130_price_alert_event_type.sql` applied before live alerts can insert; until then the emit logs the CHECK failure and continues.
 - **Atomic moderation RPC** — `moderate_user` (`20261130_moderation_atomic.sql`) is file-only until applied live.
+- **Stock restore + unpaid-order expiry** — needs migration `supabase/migrations/20261225_stock_restore.sql` applied live; until then refunds still complete, but reserved stock is not restored and unpaid approved orders do not expire.
 - **AI assistant** — the Groq adapter is merged but no `GROQ_API_KEY` is configured on the live backend, so it fails closed.
 - **SMS notifications** — the httpSMS adapter is merged but no gateway phone is linked to the account yet.
 - **Razorpay live mode** — payments are verified in test mode; live billing needs merchant KYC. See [Payment and payout limitation](#payment-and-payout-limitation).
@@ -131,6 +132,9 @@ also mounted at `/api/orders/*` for legacy dashboard support.
 - The gateway refund id is stored; if it already exists for an order, the gateway is never called again.
 - The hourly cron claims a batch with `FOR UPDATE SKIP LOCKED`, so overlapping runs never pick the same order.
 - Transient gateway failures return the order to `REFUND_PENDING` with `next_retry_at` exponential backoff; permanent data failures become `REFUND_FAILED`.
+- A refund claim stranded in `REFUND_PROCESSING` by a crash is recovered by the hourly reconciler: if the ledger already holds a gateway refund id it completes without calling the gateway again, otherwise the claim is released and reprocessed through the same idempotent path.
+- Reserved stock goes back to the listing exactly once when a refund completes or an unpaid approved order expires (48-hour payment window); the restore is claimed atomically in Postgres (`restore_order_stock`, migration `20261225_stock_restore.sql`), so replays cannot double-restore.
+- Dispute "replacement" resolution is refused with a clear error: it previously created a second payable order and charged the buyer twice. The schema cannot hold a zero-charge order yet, so admins resolve with a refund and the buyer places a fresh order.
 
 ## Setup
 1. `git clone` the repo and run `npm install` (root and `backend/` each have their own `package.json` where applicable)
