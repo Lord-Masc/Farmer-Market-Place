@@ -492,11 +492,18 @@ const FarmerDashboard = () => {
             pLng = profile?.longitude;
         }
 
+        // Canonical storage basis: quantity in kg, price in rupees per kg.
+        // The form lets the farmer think in quintals (10 quintal at
+        // Rs 2500/quintal); convert here so order maths, stock checks and
+        // price sorting never mix bases. Editing a legacy quintal row
+        // converts it the same way, which self-heals old listings.
+        const isQuintal = formData.unit === 'quintal';
         const productData = {
             ...formData,
+            unit: 'kg',
             farmer_id: user.id,
-            user_price: parsedPrice,
-            quantity: parsedQuantity,
+            user_price: isQuintal ? Math.round((parsedPrice / 100) * 10000) / 10000 : parsedPrice,
+            quantity: isQuintal ? parsedQuantity * 100 : parsedQuantity,
             image_url_1: url1,
             image_url_2: url2,
             gov_price: 0,
@@ -1451,7 +1458,7 @@ const FarmerDashboard = () => {
                               ))}
                           </select>
                       </div>
-                      <div className="md:col-span-2"><label className="text-xs font-bold uppercase text-gray-600" htmlFor="selling-price">Selling Price</label><input id="selling-price" required type="number" min="0.01" step="0.01" className="w-full bg-cream rounded-xl p-4 mt-1 border-2 border-green-fresh" placeholder="₹" value={formData.user_price} onChange={e => setFormData({...formData, user_price: e.target.value})} /></div>
+                      <div className="md:col-span-2"><label className="text-xs font-bold uppercase text-gray-600" htmlFor="selling-price">Selling Price (₹ per {formData.unit})</label><input id="selling-price" required type="number" min="0.01" step="0.01" className="w-full bg-cream rounded-xl p-4 mt-1 border-2 border-green-fresh" placeholder="₹" value={formData.user_price} onChange={e => setFormData({...formData, user_price: e.target.value})} /></div>
                       <div className="md:col-span-2"><label className="text-xs font-bold uppercase text-gray-600" htmlFor="harvest-address">Harvest Address</label><textarea id="harvest-address" required className="w-full bg-cream rounded-xl p-4 mt-1 border min-h-[80px]" placeholder="Specific field location, village, or warehouse address..." value={formData.address} onChange={e => setFormData({...formData, address: e.target.value})} /></div>
                       <div className="md:col-span-2 grid grid-cols-2 gap-4">
                           <label className="col-span-2 text-xs font-bold uppercase text-gray-600" htmlFor="crop-photo-1">Crop Photos {editingProduct && '(Leave empty to keep current)'}</label>

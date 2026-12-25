@@ -364,8 +364,8 @@ const GroupBuyDetail = () => {
                 <p className="text-sm text-gray-500 mb-6">The threshold is met. Turn the pooled demand into a requirement and negotiate one price for the whole lot.</p>
                 <form onSubmit={handleNegotiate} className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   <div>
-                    <label className="text-xs font-bold uppercase text-gray-600" htmlFor="target-price">Target price (₹)</label>
-                    <input id="target-price" required type="number" min="0.01" step="0.01" className="w-full bg-cream rounded-xl p-4 mt-1" placeholder="2500" value={negotiateForm.targetPrice} onChange={(e) => setNegotiateForm({ ...negotiateForm, targetPrice: e.target.value })} />
+                    <label className="text-xs font-bold uppercase text-gray-600" htmlFor="target-price">Target price (₹ per kg)</label>
+                    <input id="target-price" required type="number" min="0.01" step="0.01" className="w-full bg-cream rounded-xl p-4 mt-1" placeholder="25" value={negotiateForm.targetPrice} onChange={(e) => setNegotiateForm({ ...negotiateForm, targetPrice: e.target.value })} />
                   </div>
                   <div>
                     <label className="text-xs font-bold uppercase text-gray-600" htmlFor="quality">Quality (optional)</label>
@@ -438,7 +438,7 @@ const GroupBuyDetail = () => {
                     <input id="phone" type="tel" className="w-full bg-cream rounded-xl p-4 mt-1" placeholder="Your phone number" value={closeForm.buyerPhone} onChange={(e) => setCloseForm({ ...closeForm, buyerPhone: e.target.value })} />
                   </div>
                   <div>
-                    <label className="text-xs font-bold uppercase text-gray-600" htmlFor="locked-price-per-unit">Locked price per unit, ₹ (optional)</label>
+                    <label className="text-xs font-bold uppercase text-gray-600" htmlFor="locked-price-per-unit">Locked price per kg, ₹ (optional)</label>
                     <input id="locked-price-per-unit" type="number" min="0.01" step="0.01" className="w-full bg-cream rounded-xl p-4 mt-1" placeholder="Leave blank to use the listing price" value={closeForm.unitPrice} onChange={(e) => setCloseForm({ ...closeForm, unitPrice: e.target.value })} />
                   </div>
                   {closeError && <p aria-live="polite" className="md:col-span-2 text-sm text-red-600">{closeError}</p>}
