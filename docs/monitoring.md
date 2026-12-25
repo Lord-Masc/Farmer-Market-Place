@@ -7,7 +7,7 @@ endpoints.
 
 ## Health endpoint
 
-`GET /health` on the escrow backend (`backend/server.js:72`) is
+`GET /health` on the payment backend (`backend/server.js:72`) is
 deliberately lightweight: it returns `{ status: 'ok', time }` and
 touches no database, no Supabase client and no Razorpay client, so a
 cold Render instance answers it while still waking up. If `/health`
@@ -19,11 +19,11 @@ keepalive ping and for a human curl.
 
 The backend runs on Render Free. It sleeps after inactivity and the
 first request after a while takes ~50 seconds to wake up. That is
-expected, not an incident. A keepalive ping (`.github/workflows/
-keepalive.yml`, every 10 minutes on `/health`) exists on PR #3
-(`feat/real-order-e2e-coldstart`, unmerged at the time of writing) —
-until that PR merges there is no keepalive, so the first user request
-of the day will feel slow once, then recover.
+expected, not an incident. A keepalive workflow
+(`.github/workflows/keepalive.yml`) pings `/health` every 10 minutes
+to keep the instance warm; it is merged and running on `main`. The
+ping never fails its run, so a green keepalive run does not prove the
+backend is healthy — check `/health` yourself if users report slowness.
 
 ## Jobs to watch (all in `backend/server.js`)
 

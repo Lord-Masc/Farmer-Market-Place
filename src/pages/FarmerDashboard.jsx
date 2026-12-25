@@ -17,7 +17,7 @@ const FarmerDashboard = () => {
   const activeTab = searchParams.get('tab') || 'Dashboard';
   const setActiveTab = (tab) => setSearchParams({ tab });
   const [profile, setProfile] = useState(null);
-  const [error, setError] = useState(null);
+  const [, setError] = useState(null);
   const [loading, setLoading] = useState(true);
   
   // Products State

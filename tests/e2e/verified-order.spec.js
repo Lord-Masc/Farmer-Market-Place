@@ -64,7 +64,7 @@ test('verify -> list -> order -> pay -> book shipment -> OTP delivery -> release
   await expect(farmer.getByText('Book Delivery')).toBeVisible();
   await farmer.getByText('Truck · UP84T1234').click();
   await farmer.getByRole('button', { name: 'Get Quote' }).click();
-  await expect(farmer.getByText('₹500.00')).toBeVisible();
+  await expect(farmer.getByText('₹500.00 INR')).toBeVisible();
   await farmer.getByLabel('Delivery window start').fill('2026-12-01T10:00');
   await farmer.getByLabel('Delivery window end').fill('2026-12-01T18:00');
   await farmer.getByRole('button', { name: 'Book Shipment' }).click();
