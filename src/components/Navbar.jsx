@@ -27,13 +27,18 @@ const Navbar = () => {
       </Link>
 
       <div className="hidden lg:flex items-center gap-[2.5rem]">
-        {['Features', 'How it Works', 'For Farmers/Buyers', 'Stories'].map((item) => (
+        {[
+          { label: 'Features', href: '/#features' },
+          { label: 'How it Works', href: '/#how-it-works' },
+          { label: 'For Farmers/Buyers', href: '/#for-farmers-buyers' },
+          { label: 'Marketplace', href: '/products' },
+        ].map((item) => (
           <a
-            key={item}
-            href={`#${item.toLowerCase().replace(/[\s/]+/g, '-')}`}
+            key={item.label}
+            href={item.href}
             className="font-dmsans text-[0.9rem] font-medium text-[#4a4a4a] hover:text-green-mid transition-colors duration-200"
           >
-            {item}
+            {item.label}
           </a>
         ))}
       </div>
@@ -62,7 +67,12 @@ const Navbar = () => {
             {/* Avatar + Dropdown */}
             <div className="relative">
               <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={dropdownOpen}
+                aria-label="Account menu"
                 onClick={() => setDropdownOpen(prev => !prev)}
+                onKeyDown={(e) => { if (e.key === 'Escape') setDropdownOpen(false); }}
                 className="flex items-center gap-2 bg-white border-2 border-green-fresh/30 rounded-full pl-1 pr-3 py-1 hover:border-green-fresh transition-all duration-200 shadow-sm"
               >
                 <div className="w-8 h-8 rounded-full bg-green-deep text-white flex items-center justify-center text-sm font-black">
@@ -76,7 +86,7 @@ const Navbar = () => {
 
               {/* Dropdown Menu */}
               {dropdownOpen && (
-                <div className="absolute right-0 top-[calc(100%+8px)] bg-white rounded-2xl shadow-xl border border-cream-dark p-2 min-w-[180px] animate-fadeIn z-50">
+                <div role="menu" className="absolute right-0 top-[calc(100%+8px)] bg-white rounded-2xl shadow-xl border border-cream-dark p-2 min-w-[180px] animate-fadeIn z-50">
                   <div className="px-3 py-2 border-b border-cream-dark mb-1">
                     <p className="text-xs font-black text-green-deep uppercase tracking-widest">{profile?.role || 'User'}</p>
                     <p className="text-sm font-bold text-gray-700 truncate">{profile?.first_name} {profile?.last_name}</p>

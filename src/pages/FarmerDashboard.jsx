@@ -8,6 +8,7 @@ import MandiPriceCard from '../components/MandiPriceCard';
 import NetEarnings from '../components/NetEarnings';
 import { validateImageFile } from '../utils/fileValidation';
 import { ensureGoogleMaps } from '../utils/loadGoogleMaps';
+import { PRODUCT_CATEGORIES } from '../utils/categories';
 
 const FarmerDashboard = () => {
   const { user, signOut } = useAuth();
@@ -1174,7 +1175,7 @@ const FarmerDashboard = () => {
                     <div className="relative group mb-6">
                         <div className="w-32 h-32 rounded-full bg-cream border-4 border-green-fresh ring-4 ring-green-fresh/10 flex items-center justify-center overflow-hidden shadow-2xl transition-all group-hover:scale-105">
                              {profile?.photo_url ? (
-                                 <img src={profile.photo_url} className="w-full h-full object-cover" />
+                                 <img src={profile.photo_url} alt="Your profile photo" className="w-full h-full object-cover" />
                              ) : (
                                  <span className="text-4xl font-black text-green-deep opacity-20">{profile?.first_name?.charAt(0)}</span>
                              )}
@@ -1370,7 +1371,7 @@ const FarmerDashboard = () => {
                 className="bg-white/10 p-4 rounded-[24px] border border-white/10 flex items-center gap-3 hover:bg-white/20 transition-all cursor-pointer group"
             >
                 <div className="w-10 h-10 rounded-full bg-white flex items-center justify-center text-green-deep font-black shadow-sm overflow-hidden border-2 border-white group-hover:scale-110 transition-transform">
-                    {profile?.photo_url ? <img src={profile.photo_url} className="w-full h-full object-cover" /> : profile?.first_name?.substring(0,1)}
+                    {profile?.photo_url ? <img src={profile.photo_url} alt="Your profile photo" className="w-full h-full object-cover" /> : profile?.first_name?.substring(0,1)}
                 </div>
                 <div className="overflow-hidden">
                     <p className="text-xs font-black truncate text-white">{profile?.first_name} {profile?.last_name}</p>
@@ -1393,7 +1394,7 @@ const FarmerDashboard = () => {
             <div className="flex items-center gap-6">
                  {/* Farmer Identity Circle */}
                  <div className="w-16 h-16 rounded-full bg-white border-2 border-green-fresh shadow-lg overflow-hidden flex items-center justify-center text-green-deep font-black group transition-all hover:scale-105">
-                     {profile?.photo_url ? <img src={profile.photo_url} className="w-full h-full object-cover" /> : profile?.first_name?.charAt(0)}
+                     {profile?.photo_url ? <img src={profile.photo_url} alt="Your profile photo" className="w-full h-full object-cover" /> : profile?.first_name?.charAt(0)}
                  </div>
                  <div>
                     <div className="flex items-center gap-2 mb-1">
@@ -1426,7 +1427,7 @@ const FarmerDashboard = () => {
       {/* Add Product Modal */}
       {showAddModal && (
           <div className="fixed inset-0 bg-green-deep/80 backdrop-blur-sm z-[100] flex items-center justify-center p-4">
-              <div className="bg-white w-full max-w-2xl rounded-[32px] overflow-hidden shadow-2xl flex flex-col">
+              <div role="dialog" aria-modal="true" aria-label={editingProduct ? 'Edit harvest' : 'List new crop'} className="bg-white w-full max-w-2xl rounded-[32px] overflow-hidden shadow-2xl flex flex-col">
                   <div className="bg-green-deep p-6 text-white flex justify-between items-center">
                       <h2 className="text-2xl font-playfair font-black">{editingProduct ? 'Edit Harvest' : 'List New Crop'}</h2>
                       <button onClick={() => { setShowAddModal(false); resetForm(); }} aria-label="Close listing form" className="text-white/40 hover:text-white text-2xl">×</button>
@@ -1437,34 +1438,18 @@ const FarmerDashboard = () => {
                       <div><label className="text-xs font-bold uppercase text-gray-600" htmlFor="unit-2">Unit</label><select id="unit-2" className="w-full bg-cream rounded-xl p-4 mt-1 font-bold" value={formData.unit} onChange={e => setFormData({...formData, unit: e.target.value})}><option>kg</option><option>quintal</option></select></div>
                       <div className="md:col-span-2">
                         <label className="text-xs font-bold uppercase text-gray-600 font-black tracking-widest" htmlFor="crop-category">Crop Category</label>
-                        <div className="relative group">
-                          <input 
-                              required 
+                        <select
+                              required
                               id="crop-category"
-                              list="category-suggestions"
                               className="w-full bg-cream rounded-xl p-4 mt-2 border-2 border-transparent focus:border-green-fresh outline-none font-bold text-sm transition-all"
-                              placeholder="🌾 Select or type a category (e.g., Basmati Rice, Organic Kale...)"
-                              value={formData.category} 
+                              value={formData.category}
                               onChange={e => setFormData({...formData, category: e.target.value})}
-                          />
-                          <datalist id="category-suggestions">
-                              <option value="Rice">🌾 Rice</option>
-                              <option value="Vegetables">🥦 Vegetables</option>
-                              <option value="Fruits">🍎 Fruits</option>
-                              <option value="Grains">🌽 Grains</option>
-                              <option value="Pulses">🥣 Pulses</option>
-                              <option value="Spices">🌶 Spices</option>
-                              <option value="Dairy">🥛 Dairy</option>
-                              <option value="Poultry">🍗 Poultry</option>
-                              <option value="Organic">🌿 Organic Items</option>
-                              <option value="Seeds">🌱 Seeds</option>
-                              <option value="Fertilizers">💩 Fertilizers</option>
-                              <option value="Others">📦 Others</option>
-                          </datalist>
-                          <div className="absolute right-4 top-[60%] -translate-y-1/2 opacity-20 group-focus-within:opacity-100 transition-opacity">
-                              ⌨
-                          </div>
-                        </div>
+                          >
+                              <option value="" disabled>Select a category</option>
+                              {PRODUCT_CATEGORIES.map((category) => (
+                                  <option key={category} value={category}>{category}</option>
+                              ))}
+                          </select>
                       </div>
                       <div className="md:col-span-2"><label className="text-xs font-bold uppercase text-gray-600" htmlFor="selling-price">Selling Price</label><input id="selling-price" required type="number" min="0.01" step="0.01" className="w-full bg-cream rounded-xl p-4 mt-1 border-2 border-green-fresh" placeholder="₹" value={formData.user_price} onChange={e => setFormData({...formData, user_price: e.target.value})} /></div>
                       <div className="md:col-span-2"><label className="text-xs font-bold uppercase text-gray-600" htmlFor="harvest-address">Harvest Address</label><textarea id="harvest-address" required className="w-full bg-cream rounded-xl p-4 mt-1 border min-h-[80px]" placeholder="Specific field location, village, or warehouse address..." value={formData.address} onChange={e => setFormData({...formData, address: e.target.value})} /></div>
@@ -1472,11 +1457,11 @@ const FarmerDashboard = () => {
                           <label className="col-span-2 text-xs font-bold uppercase text-gray-600" htmlFor="crop-photo-1">Crop Photos {editingProduct && '(Leave empty to keep current)'}</label>
                           <div className="relative group">
                               <input id="crop-photo-1" type="file" onChange={e => handlePhotoChange(e, 1)} className="text-[10px] w-full" />
-                              {preview1 && <img src={preview1} className="mt-2 w-16 h-16 rounded-lg object-cover border" />}
+                              {preview1 && <img src={preview1} alt="Crop photo 1 preview" className="mt-2 w-16 h-16 rounded-lg object-cover border" />}
                           </div>
                           <div className="relative group">
                               <input id="crop-photo-2" aria-label="Crop photo 2" type="file" onChange={e => handlePhotoChange(e, 2)} className="text-[10px] w-full" />
-                              {preview2 && <img src={preview2} className="mt-2 w-16 h-16 rounded-lg object-cover border" />}
+                              {preview2 && <img src={preview2} alt="Crop photo 2 preview" className="mt-2 w-16 h-16 rounded-lg object-cover border" />}
                           </div>
                       </div>
                       <button disabled={isPublishing} className="md:col-span-2 bg-green-fresh text-white font-black py-4 rounded-xl mt-4">
